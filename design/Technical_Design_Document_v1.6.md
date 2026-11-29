@@ -2,7 +2,7 @@
 
 **Project:** Driftline, an open-ended evolutionary life simulation platform (Kitefold Labs)  
 **Status:** Draft v1.6 (supersedes v1.5)  
-**License:** Open Source (MIT / Apache-2.0 dual-licensed)  
+**License:** Apache License 2.0  
 **Primary Stack:** Rust (Core Kernel, CLI/Server, Telemetry, MCP), Bevy (Web/Mobile/Desktop Viewport), ConnectRPC + Protobuf (single endpoint for control, query and streaming), DuckDB/Parquet (telemetry), WebAssembly / WebGPU. Zenoh and Envoy are deferred to the scale-out phase (§9, Phase 6).
 
 ---
