@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/driftline-banner.png" alt="Driftline: open-ended evolution on a living exoplanet" width="640"></p>
+
 # Driftline
 
 *by Kitefold Labs*
