@@ -1,0 +1,29 @@
+# Determinism gates for driftline-core (design doc section 4.1). Clippy reads the
+# clippy.toml nearest the crate manifest, so these lists apply to this crate only.
+
+disallowed-types = [
+    { path = "f32", reason = "no floating point in driftline-core; use Fx or Wide" },
+    { path = "f64", reason = "no floating point in driftline-core; use Fx or Wide" },
+    { path = "usize", reason = "platform-dependent width; use a fixed-width integer and index::idx" },
+    { path = "isize", reason = "platform-dependent width; use a fixed-width integer" },
+    # Clippy cannot ban `for x in &map` on its own, so the hash collections are banned
+    # outright in core. Use BTreeMap/BTreeSet or a sorted Vec.
+    { path = "std::collections::HashMap", reason = "iteration order is not deterministic; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "iteration order is not deterministic; use BTreeSet" },
+]
+
+# Second layer: catches iteration over a map whose type is inferred and never named.
+disallowed-methods = [
+    { path = "std::collections::HashMap::iter", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::iter_mut", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::keys", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::into_keys", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::values", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::values_mut", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::into_values", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::drain", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashMap::retain", reason = "HashMap iteration order is not deterministic" },
+    { path = "std::collections::HashSet::iter", reason = "HashSet iteration order is not deterministic" },
+    { path = "std::collections::HashSet::drain", reason = "HashSet iteration order is not deterministic" },
+    { path = "std::collections::HashSet::retain", reason = "HashSet iteration order is not deterministic" },
+]

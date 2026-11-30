@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/driftline-core", "crates/driftline-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/kitefold-labs/driftline"
+
+# Determinism gates (design doc section 4.1). The disallowed-* lists live in
+# crates/driftline-core/clippy.toml, so those two lints only bite in core.
+[workspace.lints.clippy]
+float_arithmetic = "deny"
+disallowed_types = "deny"
+disallowed_methods = "deny"
+
+# Overflow is a bug, never a behaviour: checked in every profile.
+[profile.dev]
+overflow-checks = true
+
+[profile.release]
+overflow-checks = true

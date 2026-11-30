@@ -1,0 +1,52 @@
+//! Runs the built binary against rules files on disk.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const VALID: &str =
+    "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n";
+
+fn validate(name: &str, text: &str) -> Output {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, text).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_driftline-cli"))
+        .arg("validate-rules")
+        .arg(&path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn valid_file_exits_zero() {
+    let out = validate("valid.toml", VALID);
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn unknown_key_prints_the_key_and_exits_non_zero() {
+    let out = validate("unknown.toml", &format!("{VALID}max_enrgy = 1\n"));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("unknown field `max_enrgy`"), "{stderr}");
+}
+
+#[test]
+fn overflowing_value_prints_the_key_and_exits_non_zero() {
+    let text = VALID.replace("max_energy = 1024", "max_energy = 40000");
+    let out = validate("overflow.toml", &text);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("limits.max_energy = 40000 is out of range"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn missing_file_exits_non_zero() {
+    let out = Command::new(env!("CARGO_BIN_EXE_driftline-cli"))
+        .args(["validate-rules", "does-not-exist.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
