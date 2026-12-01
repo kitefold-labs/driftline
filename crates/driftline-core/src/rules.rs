@@ -85,8 +85,8 @@ impl FromStr for Rules {
 
 impl Limits {
     fn validate(&self) -> Result<(), RulesError> {
-        let fx_max: i64 = Fx::MAX.to_num();
-        let wide_max: i64 = Wide::MAX.to_num();
+        let fx_max = i64::from(Fx::MAX.to_int());
+        let wide_max = Wide::MAX.to_int();
         in_range("limits.max_energy", self.max_energy, fx_max)?;
         in_range("limits.max_store", self.max_store, fx_max)?;
         in_range(
@@ -108,13 +108,13 @@ fn fits_in_wide(
     (a, a_value): (&'static str, i64),
     (b, b_value): (&'static str, i64),
 ) -> Result<(), RulesError> {
-    Wide::from_num(a_value)
-        .checked_mul_int(b_value)
+    Wide::checked_from_int(a_value)
+        .and_then(|a| a.checked_mul_int(b_value))
         .map(|_| ())
         .ok_or(RulesError::ProductOverflow {
             a,
             b,
-            max: Wide::MAX.to_num(),
+            max: Wide::MAX.to_int(),
         })
 }
 

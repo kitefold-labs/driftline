@@ -6,6 +6,8 @@ disallowed-types = [
     { path = "f64", reason = "no floating point in driftline-core; use Fx or Wide" },
     { path = "usize", reason = "platform-dependent width; use a fixed-width integer and index::idx" },
     { path = "isize", reason = "platform-dependent width; use a fixed-width integer" },
+    { path = "i128", reason = "128-bit arithmetic is not native on wasm32; use Fx or Wide" },
+    { path = "u128", reason = "128-bit arithmetic is not native on wasm32; use Fx or Wide" },
     # Clippy cannot ban `for x in &map` on its own, so the hash collections are banned
     # outright in core. Use BTreeMap/BTreeSet or a sorted Vec.
     { path = "std::collections::HashMap", reason = "iteration order is not deterministic; use BTreeMap" },

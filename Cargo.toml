@@ -20,13 +20,10 @@ cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
 
 # Overflow is a bug, never a behaviour: checked in every profile.
-# overflow-checks covers primitive integer arithmetic. The `fixed` crate guards
-# Fx/Wide multiply, divide and from_num with debug_assert!, so those wrap
-# silently unless debug-assertions is on too.
+# overflow-checks covers primitive integer arithmetic. Fx and Wide use explicit
+# checked operations and panic on overflow whatever the profile.
 [profile.dev]
 overflow-checks = true
-debug-assertions = true
 
 [profile.release]
 overflow-checks = true
-debug-assertions = true

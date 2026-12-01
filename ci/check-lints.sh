@@ -2,7 +2,7 @@
 # Proves each determinism gate bites. Every fixture in ci/lint-fixtures/ breaks one
 # rule; it replaces driftline-core's lib.rs in a scratch copy of the workspace, and
 # this script fails unless clippy rejects it with the lint named on its first line.
-# It also checks that each overflow test fails when the setting it relies on is off.
+# It also checks that the primitive-integer overflow test fails when overflow-checks is off.
 set -euo pipefail
 
 command -v jq >/dev/null || { echo "check-lints.sh needs jq"; exit 1; }
@@ -42,8 +42,8 @@ done
 cd "$root"
 # Turning a profile setting off must make exactly the tests that rely on it fail,
 # so a build error or a typo in --config cannot pass for a real result.
-# overflow-checks guards primitive integer arithmetic (and Fx/Wide add, which uses it);
-# debug-assertions guards the fixed crate's multiply, divide and from_num.
+# overflow-checks guards primitive integer arithmetic. Fx and Wide use explicit checked
+# operations, so their overflow tests hold with the profile setting off too.
 check_overflow() {
     local setting="$1"
     shift
@@ -61,8 +61,6 @@ check_overflow() {
         failed=1
     fi
 }
-check_overflow overflow-checks integer_overflow_panics fx_add_overflow_panics
-check_overflow debug-assertions fx_mul_overflow_panics fx_div_overflow_panics \
-    fx_from_num_overflow_panics wide_mul_overflow_panics
+check_overflow overflow-checks integer_overflow_panics
 
 exit "$failed"
