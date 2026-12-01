@@ -13,7 +13,8 @@ toml = "1.2.3"
 [lints]
 workspace = true
 
-# A wasm32 build of the determinism harness, run by CI (see ci/check-wasm.sh).
+# A wasm32 build of the determinism harness, run by CI (see ci/check-wasm-no-i128.sh
+# and ci/check-wasm-checksum.mjs).
 [[example]]
 name = "checksum"
 crate-type = ["cdylib"]

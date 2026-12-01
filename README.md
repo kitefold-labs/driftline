@@ -55,9 +55,10 @@ ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target; fails on 1
 functions, `HashMap`/`HashSet`, wall-clock time and `usize` in type positions by
 lint (`crates/driftline-core/clippy.toml`). Lossy `as` casts are denied
 workspace-wide, and overflow panics in every profile, including fixed-point
-`Fx`/`Wide` arithmetic. `Fx` and `Wide` round toward zero and use no 128-bit arithmetic, so wasm32 stays on native
-instructions; CI checks the wasm32 build and its checksum against the native one with Node. `ci/check-lints.sh` needs `jq`. CI runs all of the above on x86_64 and
-ARM64 for every pull request.
+`Fx`/`Wide` arithmetic. `Fx` and `Wide` round toward zero and use no 128-bit
+arithmetic, so wasm32 stays on native instructions; CI checks the wasm32 build
+and compares its checksum with the native one under Node. `ci/check-lints.sh`
+needs `jq`. CI runs all of the above on x86_64 and ARM64 for every pull request.
 
 To check a rules file:
 

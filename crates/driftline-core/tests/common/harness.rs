@@ -84,9 +84,15 @@ pub fn checksum() -> u64 {
         h.opt(w.checked_sub(v).map(Wide::to_raw));
         h.opt(w.checked_neg().map(Wide::to_raw));
         h.opt(w.checked_mul_int(i64::from(b)).map(Wide::to_raw));
+        // A multiplier past 2^32 reaches the high-half branches of checked_mul_int.
+        h.opt(v.checked_mul_int(i64::from(a) << 16).map(Wide::to_raw));
+        h.opt(w.checked_mul_int(i64::from(a) << 32).map(Wide::to_raw));
         h.opt(Some(w.to_int()));
         h.opt(w.checked_narrow().map(|v| i64::from(v.to_raw())));
         h.opt(Some(x.widen().to_raw()));
+        // Whole-number conversions, so the wasm32 scan covers them too.
+        h.opt(Fx::checked_from_int(b >> 14).map(|v| i64::from(v.to_raw())));
+        h.opt(Wide::checked_from_int(i64::from(a) << 18).map(Wide::to_raw));
     }
     h.0
 }
