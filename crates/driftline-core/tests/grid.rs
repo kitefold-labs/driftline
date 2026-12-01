@@ -16,7 +16,8 @@ impl SplitMix64 {
 
     /// A raw position in `0..bound`.
     fn below(&mut self, bound: i32) -> i32 {
-        i32::try_from(self.next() % u64::try_from(bound).unwrap()).unwrap()
+        let bound = u64::try_from(bound).expect("bound is positive");
+        i32::try_from(self.next() % bound).expect("below an i32 bound")
     }
 }
 
@@ -69,7 +70,7 @@ fn brute_force(o: &Organisms, side: i32, cell_units: i32, x_raw: i32, y_raw: i32
 
 /// Random organisms, queried from every organism's position and from random points.
 fn check_against_brute_force(side: u32, cell_shift: u32, count: u32, seed: u64) {
-    let side_i = i32::try_from(side).unwrap();
+    let side_i = i32::try_from(side).expect("test grid side fits in i32");
     let cell_units = 1 << cell_shift;
     let extent_raw = side_i * cell_units * UNIT;
     let mut rng = SplitMix64(seed);

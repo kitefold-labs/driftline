@@ -24,14 +24,14 @@ impl SplitMix64 {
 /// An organism whose every column is a different function of its id, so a row whose columns
 /// came apart, or that was copied from the wrong place, compares unequal.
 fn org(id: u64) -> Organism {
-    let small = i32::try_from(id).unwrap();
+    let small = i32::try_from(id).expect("test ids fit in i32");
     Organism {
         id,
-        genotype: u32::try_from(id).unwrap() + 1,
+        genotype: u32::try_from(id).expect("test ids fit in u32") + 1,
         birth_tick: id * 3,
         x: Fx::from_raw(small + 5),
         y: Fx::from_raw(small + 7),
-        heading: u16::try_from(id % 65_536).unwrap(),
+        heading: u16::try_from(id % 65_536).expect("reduced mod 65536"),
         energy: Fx::from_raw(small + 11),
         c: Fx::from_raw(small + 13),
         n: Fx::from_raw(small + 17),
@@ -61,7 +61,7 @@ fn new_storage_is_empty() {
     let o = Organisms::with_capacity(4);
     assert_eq!(o.len(), 0);
     assert!(o.is_empty());
-    assert!(o.ids().is_empty());
+    assert_eq!(o.ids(), []);
 }
 
 #[test]

@@ -16,13 +16,21 @@ pub struct Organism {
     pub id: u64,
     /// `GenotypeId`.
     pub genotype: u32,
+    /// The tick the organism was born.
     pub birth_tick: u64,
+    /// X position in patch units, from 0 up to the patch side.
     pub x: Fx,
+    /// Y position in patch units, from 0 up to the patch side.
     pub y: Fx,
+    /// Direction of travel, as a fraction of a full turn (65536 is one turn).
     pub heading: u16,
+    /// Stored energy.
     pub energy: Fx,
+    /// Stored carbon.
     pub c: Fx,
+    /// Stored nitrogen.
     pub n: Fx,
+    /// Stored phosphorus.
     pub p: Fx,
 }
 
@@ -65,11 +73,16 @@ impl Organisms {
     }
 
     /// Number of organisms.
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "cannot panic: commit never grows the columns past the u32 capacity"
+    )]
     #[must_use]
     pub fn len(&self) -> u32 {
         u32::try_from(self.id.len()).expect("length is at most the u32 capacity")
     }
 
+    /// True when there are no organisms.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.id.is_empty()

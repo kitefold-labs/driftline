@@ -51,6 +51,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 ci/check-lints.sh          # proves each determinism lint rejects a violation
 ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target; fails on 128-bit arithmetic
+ci/coverage.sh             # runs the tests; fails below 95% line coverage (--html for a report)
 ```
 
 `driftline-core` denies float types and arithmetic, platform-dependent libm
@@ -61,6 +62,31 @@ workspace-wide, and overflow panics in every profile, including fixed-point
 arithmetic, so wasm32 stays on native instructions; CI checks the wasm32 build
 and compares its checksum with the native one under Node. `ci/check-lints.sh`
 needs `jq`. CI runs all of the above on x86_64 and ARM64 for every pull request.
+
+Beyond the determinism gates, the workspace enables `clippy::pedantic` and
+requires docs on every public item, with no `unwrap` outside tests and no
+`unsafe` except the wasm export's `#[unsafe(no_mangle)]` (`[workspace.lints]` in
+`Cargo.toml`). Unit tests go in their own `tests.rs` file next to the code
+(`mod tests;`), so the coverage floor measures library code only. CI also builds the docs with
+warnings denied and runs `shellcheck` on `ci/*.sh`.
+
+### Git hooks
+
+[lefthook](https://lefthook.dev) runs the fast checks before each commit
+(`rustfmt`, `clippy`, `shellcheck` on staged scripts) and the tests with the
+coverage floor, plus the docs build, before each push. The push checks run on
+your working tree, not on the commits being pushed. Install lefthook 2.x once (for example with
+`brew install lefthook` or `npm install -g lefthook`), plus the tools the hooks
+call, then enable the hooks in your clone:
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.9.2
+# shellcheck: apt install shellcheck, or brew install shellcheck
+lefthook install
+```
+
+The hooks are a convenience; CI runs the same checks and is what gates a merge.
 
 To check a rules file:
 

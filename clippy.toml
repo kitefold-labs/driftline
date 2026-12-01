@@ -1,0 +1,5 @@
+# Workspace defaults for crates without their own clippy.toml. Clippy reads only the nearest
+# file, so crates/driftline-core/clippy.toml repeats these settings.
+
+# Tests may unwrap; library code must say why with `expect`.
+allow-unwrap-in-tests = true
