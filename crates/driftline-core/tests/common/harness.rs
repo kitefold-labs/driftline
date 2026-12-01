@@ -2,14 +2,15 @@
 //! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
-//! `fold_micro` folds a MicroPatch run.
+//! `fold_micro` folds a MicroPatch run, and `grid_tile` an `Organisms` and `SpatialGrid` run.
 //!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
 
+use driftline_core::index::idx;
 use driftline_core::micro::{Element, Pool, SIDE};
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
-use driftline_core::{Fx, MicroPatch, Table, Wide, activation};
+use driftline_core::{Fx, MicroPatch, Organism, Organisms, SpatialGrid, Table, Wide, activation};
 
 /// Number of operand pairs folded into the checksum.
 pub const ROUNDS: u32 = 20_000;
@@ -101,6 +102,9 @@ pub fn checksum() -> u64 {
     }
     fold_rng(&mut h);
     fold_micro(&mut h);
+    for tile in 0..GRID_TILES {
+        h.word(grid_tile(tile));
+    }
     h.0
 }
 
@@ -168,4 +172,47 @@ fn fold_micro(h: &mut Fnv) {
             h.word(u64::from_le_bytes(word));
         }
     }
+}
+
+/// Tiles folded into the checksum; each is an independent `grid_tile` run.
+pub const GRID_TILES: u64 = 8;
+/// Six ticks of 150 births stay under this.
+const GRID_CAPACITY: u32 = 1_024;
+
+/// One tile's organism lifecycle: each tick a random quarter dies, a batch with random ids
+/// and positions merges in, the grid is rebuilt and every organism queries its 3x3 cells.
+/// Returns a hash of every query result, as ids in the order the grid gave them.
+pub fn grid_tile(tile: u64) -> u64 {
+    let mut rng = SplitMix64(0x0D21_F71E_5EED_0003 ^ (tile << 32));
+    let mut h = Fnv(0xCBF2_9CE4_8422_2325);
+    let mut organisms = Organisms::with_capacity(GRID_CAPACITY);
+    let mut grid = SpatialGrid::micro(GRID_CAPACITY);
+    for tick in 0..6 {
+        let dead: Vec<u32> = (0..organisms.len())
+            .filter(|_| rng.next().is_multiple_of(4))
+            .collect();
+        // Random 64-bit ids, so births land anywhere among the survivors.
+        let mut births: Vec<Organism> = (0..150)
+            .map(|_| Organism {
+                id: rng.next(),
+                birth_tick: tick,
+                // 23 bits: a position in 0..128 units.
+                x: Fx::from_raw(rng.next_i32() & 0x007F_FFFF),
+                y: Fx::from_raw(rng.next_i32() & 0x007F_FFFF),
+                ..Organism::default()
+            })
+            .collect();
+        births.sort_unstable_by_key(|o| o.id);
+        organisms.commit(&dead, &births);
+        grid.rebuild(&organisms);
+        for i in 0..organisms.len() {
+            let o = organisms.get(i);
+            h.word(o.id);
+            h.word(o.birth_tick);
+            for neighbour in grid.neighbours(o.x, o.y) {
+                h.word(organisms.ids()[idx(neighbour)]);
+            }
+        }
+    }
+    h.0
 }

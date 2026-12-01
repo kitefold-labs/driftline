@@ -5,8 +5,10 @@
 
 pub mod activation;
 pub mod fx;
+pub mod grid;
 pub mod index;
 pub mod micro;
+pub mod organisms;
 pub mod rng;
 pub mod rules;
 pub mod table;
@@ -14,6 +16,8 @@ pub mod wide;
 
 pub use activation::activation;
 pub use fx::Fx;
+pub use grid::SpatialGrid;
 pub use micro::MicroPatch;
+pub use organisms::{Organism, Organisms};
 pub use table::Table;
 pub use wide::Wide;

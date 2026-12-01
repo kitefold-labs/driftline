@@ -1,0 +1,225 @@
+//! `Organisms`: the organisms of one tile, stored struct-of-arrays and always sorted by
+//! ascending `EntityId` (design doc sections 4.1 and 4.7).
+//!
+//! Array order is the canonical iteration order, so it never depends on the order in which
+//! births, deaths or migrants happened. `commit` is the only way rows are added or removed.
+
+use crate::Fx;
+use crate::index::idx;
+
+/// One organism as a row: the input form for births and migrants, and what `get` returns.
+///
+/// This is the design doc's `Organism` without `tier`, `cluster` and neural state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Organism {
+    /// `EntityId`: unique within a tile, and the sort key.
+    pub id: u64,
+    /// `GenotypeId`.
+    pub genotype: u32,
+    pub birth_tick: u64,
+    pub x: Fx,
+    pub y: Fx,
+    pub heading: u16,
+    pub energy: Fx,
+    pub c: Fx,
+    pub n: Fx,
+    pub p: Fx,
+}
+
+/// Parallel columns, one entry per organism, in strictly ascending `id` order.
+///
+/// Capacity is fixed at construction and never grows, so a tick allocates nothing.
+#[derive(Debug)]
+pub struct Organisms {
+    capacity: u32,
+    id: Vec<u64>,
+    genotype: Vec<u32>,
+    birth_tick: Vec<u64>,
+    x: Vec<Fx>,
+    y: Vec<Fx>,
+    heading: Vec<u16>,
+    energy: Vec<Fx>,
+    c: Vec<Fx>,
+    n: Vec<Fx>,
+    p: Vec<Fx>,
+}
+
+impl Organisms {
+    /// Empty storage with room for `capacity` organisms.
+    #[must_use]
+    pub fn with_capacity(capacity: u32) -> Self {
+        let cap = idx(capacity);
+        Self {
+            capacity,
+            id: Vec::with_capacity(cap),
+            genotype: Vec::with_capacity(cap),
+            birth_tick: Vec::with_capacity(cap),
+            x: Vec::with_capacity(cap),
+            y: Vec::with_capacity(cap),
+            heading: Vec::with_capacity(cap),
+            energy: Vec::with_capacity(cap),
+            c: Vec::with_capacity(cap),
+            n: Vec::with_capacity(cap),
+            p: Vec::with_capacity(cap),
+        }
+    }
+
+    /// Number of organisms.
+    #[must_use]
+    pub fn len(&self) -> u32 {
+        u32::try_from(self.id.len()).expect("length is at most the u32 capacity")
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    /// Ids in storage order, strictly ascending.
+    #[must_use]
+    pub fn ids(&self) -> &[u64] {
+        &self.id
+    }
+
+    /// X positions in storage order.
+    #[must_use]
+    pub fn xs(&self) -> &[Fx] {
+        &self.x
+    }
+
+    /// Y positions in storage order.
+    #[must_use]
+    pub fn ys(&self) -> &[Fx] {
+        &self.y
+    }
+
+    /// The organism at `index`.
+    ///
+    /// # Panics
+    /// If `index` is not below `len()`.
+    #[must_use]
+    pub fn get(&self, index: u32) -> Organism {
+        let i = idx(index);
+        Organism {
+            id: self.id[i],
+            genotype: self.genotype[i],
+            birth_tick: self.birth_tick[i],
+            x: self.x[i],
+            y: self.y[i],
+            heading: self.heading[i],
+            energy: self.energy[i],
+            c: self.c[i],
+            n: self.n[i],
+            p: self.p[i],
+        }
+    }
+
+    fn set_row(&mut self, index: u32, o: &Organism) {
+        let i = idx(index);
+        self.id[i] = o.id;
+        self.genotype[i] = o.genotype;
+        self.birth_tick[i] = o.birth_tick;
+        self.x[i] = o.x;
+        self.y[i] = o.y;
+        self.heading[i] = o.heading;
+        self.energy[i] = o.energy;
+        self.c[i] = o.c;
+        self.n[i] = o.n;
+        self.p[i] = o.p;
+    }
+
+    fn move_row(&mut self, from: u32, to: u32) {
+        let (f, t) = (idx(from), idx(to));
+        self.id[t] = self.id[f];
+        self.genotype[t] = self.genotype[f];
+        self.birth_tick[t] = self.birth_tick[f];
+        self.x[t] = self.x[f];
+        self.y[t] = self.y[f];
+        self.heading[t] = self.heading[f];
+        self.energy[t] = self.energy[f];
+        self.c[t] = self.c[f];
+        self.n[t] = self.n[f];
+        self.p[t] = self.p[f];
+    }
+
+    /// Truncates or zero-extends every column. Never past `capacity`, so it never allocates.
+    fn resize(&mut self, len: u32) {
+        let len = idx(len);
+        self.id.resize(len, 0);
+        self.genotype.resize(len, 0);
+        self.birth_tick.resize(len, 0);
+        self.x.resize(len, Fx::ZERO);
+        self.y.resize(len, Fx::ZERO);
+        self.heading.resize(len, 0);
+        self.energy.resize(len, Fx::ZERO);
+        self.c.resize(len, Fx::ZERO);
+        self.n.resize(len, Fx::ZERO);
+        self.p.resize(len, Fx::ZERO);
+    }
+
+    /// The lifecycle step: removes the organisms at the `dead` indices, then merges `births`
+    /// (newborns or arriving migrants) into id order.
+    ///
+    /// `dead` holds indices into the current arrays, strictly ascending. `births` is strictly
+    /// ascending by id. Both run in one linear pass each, with no sort and no allocation.
+    ///
+    /// # Panics
+    /// If `dead` is not strictly ascending or names an index past the end, if `births` is not
+    /// strictly ascending by id, if the result would exceed the capacity, or if a birth's id
+    /// equals a surviving organism's. The first four are checked before anything changes. A
+    /// duplicate id is found during the merge; like any panic in core it is a bug, not a
+    /// state to recover from, and the storage must not be used afterwards.
+    pub fn commit(&mut self, dead: &[u32], births: &[Organism]) {
+        let len = self.len();
+        assert!(
+            dead.windows(2).all(|w| w[0] < w[1]),
+            "dead indices must be strictly ascending"
+        );
+        assert!(
+            dead.last().is_none_or(|d| *d < len),
+            "dead index is out of range"
+        );
+        assert!(
+            births.windows(2).all(|w| w[0].id < w[1].id),
+            "births must be strictly ascending by id"
+        );
+        let dead_count = u32::try_from(dead.len()).expect("distinct indices below a u32 length");
+        let live = len - dead_count;
+        let room = self.capacity - live;
+        let birth_count = u32::try_from(births.len())
+            .ok()
+            .filter(|b| *b <= room)
+            .expect("organism capacity exceeded");
+        let new_len = live + birth_count;
+
+        // Stable compaction: each survivor slides down over the dead rows before it.
+        if let Some(first) = dead.first() {
+            let mut to = *first;
+            let mut dead = dead.iter().peekable();
+            for from in *first..len {
+                if dead.next_if_eq(&&from).is_none() {
+                    self.move_row(from, to);
+                    to += 1;
+                }
+            }
+        }
+        self.resize(new_len);
+
+        // Merge from the back. `to - from` is the number of births still to place, so a
+        // survivor is never overwritten before it has moved, and each moves at most once.
+        let (mut from, mut to) = (live, new_len);
+        for birth in births.iter().rev() {
+            while from > 0 && self.id[idx(from - 1)] > birth.id {
+                from -= 1;
+                to -= 1;
+                self.move_row(from, to);
+            }
+            assert!(
+                from == 0 || self.id[idx(from - 1)] != birth.id,
+                "duplicate organism id"
+            );
+            to -= 1;
+            self.set_row(to, birth);
+        }
+    }
+}
