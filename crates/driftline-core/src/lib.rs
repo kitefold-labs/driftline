@@ -6,6 +6,7 @@
 pub mod activation;
 pub mod fx;
 pub mod index;
+pub mod micro;
 pub mod rng;
 pub mod rules;
 pub mod table;
@@ -13,5 +14,6 @@ pub mod wide;
 
 pub use activation::activation;
 pub use fx::Fx;
+pub use micro::MicroPatch;
 pub use table::Table;
 pub use wide::Wide;
