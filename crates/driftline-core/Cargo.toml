@@ -1,0 +1,15 @@
+[package]
+name = "driftline-core"
+description = "Deterministic simulation kernel for Driftline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fixed = "1.31.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[lints]
+workspace = true

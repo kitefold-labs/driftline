@@ -1,0 +1,13 @@
+[package]
+name = "driftline-cli"
+description = "Server and headless runner for Driftline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+driftline-core = { path = "../driftline-core" }
+
+[lints]
+workspace = true
