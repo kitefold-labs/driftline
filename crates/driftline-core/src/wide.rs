@@ -13,9 +13,13 @@ use crate::fx::{FRAC_BITS, Fx, SCALE};
 pub struct Wide(i64);
 
 impl Wide {
+    /// Zero.
     pub const ZERO: Self = Self(0);
+    /// One whole unit (raw 65536).
     pub const ONE: Self = Self(1 << FRAC_BITS);
+    /// The most negative value.
     pub const MIN: Self = Self(i64::MIN);
+    /// The largest value.
     pub const MAX: Self = Self(i64::MAX);
 
     /// Builds a value from its raw representation (`value * 65536`).
@@ -24,6 +28,7 @@ impl Wide {
         Self(raw)
     }
 
+    /// The raw representation (`value * 65536`).
     #[must_use]
     pub const fn to_raw(self) -> i64 {
         self.0
@@ -65,11 +70,13 @@ impl Wide {
         self.checked_narrow().expect("Wide::narrow overflow")
     }
 
+    /// Exact sum. `None` on overflow.
     #[must_use]
     pub fn checked_add(self, rhs: Self) -> Option<Self> {
         self.0.checked_add(rhs.0).map(Self)
     }
 
+    /// Exact difference. `None` on overflow.
     #[must_use]
     pub fn checked_sub(self, rhs: Self) -> Option<Self> {
         self.0.checked_sub(rhs.0).map(Self)

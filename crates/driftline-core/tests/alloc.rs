@@ -1,6 +1,10 @@
 //! Steady-state ticks allocate nothing. This file holds exactly one test, so no other test
 //! thread can allocate while the counter is being read.
 
+// A counting `GlobalAlloc` cannot be written without `unsafe`; this test is the only place
+// in the workspace that needs it.
+#![allow(unsafe_code)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};

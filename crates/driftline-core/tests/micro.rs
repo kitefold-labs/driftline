@@ -13,11 +13,12 @@ fn fx(raw: i32) -> Fx {
 }
 
 fn at(p: &MicroPatch, pool: Pool, e: Element, x: u32, y: u32) -> Fx {
-    p.get(pool, e, x, y).unwrap()
+    p.get(pool, e, x, y).expect("cell in bounds")
 }
 
+#[allow(clippy::many_single_char_names)] // mirrors MicroPatch::set's parameters
 fn put(p: &mut MicroPatch, pool: Pool, e: Element, x: u32, y: u32, v: Fx) {
-    p.set(pool, e, x, y, v).unwrap();
+    p.set(pool, e, x, y, v).expect("cell in bounds");
 }
 
 struct SplitMix64(u64);
@@ -33,7 +34,7 @@ impl SplitMix64 {
 
     /// A raw value in `0..bound`.
     fn below(&mut self, bound: u32) -> i32 {
-        i32::try_from(self.next() % u64::from(bound)).unwrap()
+        i32::try_from(self.next() % u64::from(bound)).expect("below a u32 bound")
     }
 }
 
@@ -331,4 +332,16 @@ fn decode_rejects_malformed_input_without_panicking() {
     let mut negative = good;
     negative[7] = 0x80;
     assert_eq!(MicroPatch::decode(&negative), Err(DecodeError::Negative));
+}
+
+#[test]
+fn default_is_empty_and_decode_errors_explain_themselves() {
+    assert_eq!(MicroPatch::default(), MicroPatch::new());
+    for (err, text) in [
+        (DecodeError::Length, "wrong byte length"),
+        (DecodeError::Prefix, "length prefix is wrong"),
+        (DecodeError::Negative, "negative pool"),
+    ] {
+        assert!(err.to_string().contains(text), "{err}");
+    }
 }

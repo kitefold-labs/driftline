@@ -2,10 +2,13 @@
 //! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
-//! `fold_micro` folds a MicroPatch run, and `grid_tile` an `Organisms` and `SpatialGrid` run.
+//! `fold_micro` folds a `MicroPatch` run, and `grid_tile` an `Organisms` and `SpatialGrid` run.
 //!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
+
+// Operands are named a, b, x, y, v, w as in the arithmetic they exercise.
+#![allow(clippy::many_single_char_names)]
 
 use driftline_core::index::idx;
 use driftline_core::micro::{Element, Pool, SIDE};
@@ -13,7 +16,7 @@ use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
 use driftline_core::{Fx, MicroPatch, Organism, Organisms, SpatialGrid, Table, Wide, activation};
 
 /// Number of operand pairs folded into the checksum.
-pub const ROUNDS: u32 = 20_000;
+pub(crate) const ROUNDS: u32 = 20_000;
 
 struct SplitMix64(u64);
 
@@ -62,7 +65,7 @@ const SAMPLES: [Fx; 5] = [
     Fx::from_raw(65_536),
 ];
 
-pub fn checksum() -> u64 {
+pub(crate) fn checksum() -> u64 {
     let table = Table::new(Fx::from_raw(-65_536), 15, &SAMPLES[..5]);
     let mut rng = SplitMix64(0x0D21_F71E_5EED_0001);
     let mut h = Fnv(0xCBF2_9CE4_8422_2325);
@@ -145,7 +148,7 @@ fn fold_rng(h: &mut Fnv) {
     }
 }
 
-/// Folds a MicroPatch diffuse/decompose run: the canonical bytes after each of a few ticks.
+/// Folds a `MicroPatch` diffuse/decompose run: the canonical bytes after each of a few ticks.
 fn fold_micro(h: &mut Fnv) {
     let mut rng = SplitMix64(0x0D21_F71E_5EED_0002);
     let mut patch = MicroPatch::new();
@@ -175,14 +178,14 @@ fn fold_micro(h: &mut Fnv) {
 }
 
 /// Tiles folded into the checksum; each is an independent `grid_tile` run.
-pub const GRID_TILES: u64 = 8;
+pub(crate) const GRID_TILES: u64 = 8;
 /// Six ticks of 150 births stay under this.
 const GRID_CAPACITY: u32 = 1_024;
 
 /// One tile's organism lifecycle: each tick a random quarter dies, a batch with random ids
 /// and positions merges in, the grid is rebuilt and every organism queries its 3x3 cells.
 /// Returns a hash of every query result, as ids in the order the grid gave them.
-pub fn grid_tile(tile: u64) -> u64 {
+pub(crate) fn grid_tile(tile: u64) -> u64 {
     let mut rng = SplitMix64(0x0D21_F71E_5EED_0003 ^ (tile << 32));
     let mut h = Fnv(0xCBF2_9CE4_8422_2325);
     let mut organisms = Organisms::with_capacity(GRID_CAPACITY);

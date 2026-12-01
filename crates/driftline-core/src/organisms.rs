@@ -16,13 +16,21 @@ pub struct Organism {
     pub id: u64,
     /// `GenotypeId`.
     pub genotype: u32,
+    /// Tick the organism was born on.
     pub birth_tick: u64,
+    /// X position within the tile.
     pub x: Fx,
+    /// Y position within the tile.
     pub y: Fx,
+    /// Heading.
     pub heading: u16,
+    /// Energy reserve.
     pub energy: Fx,
+    /// Stored carbon.
     pub c: Fx,
+    /// Stored nitrogen.
     pub n: Fx,
+    /// Stored phosphorus.
     pub p: Fx,
 }
 
@@ -65,11 +73,15 @@ impl Organisms {
     }
 
     /// Number of organisms.
+    ///
+    /// # Panics
+    /// Never in practice: the length is bounded by the `u32` capacity.
     #[must_use]
     pub fn len(&self) -> u32 {
         u32::try_from(self.id.len()).expect("length is at most the u32 capacity")
     }
 
+    /// Whether there are no organisms.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.id.is_empty()
