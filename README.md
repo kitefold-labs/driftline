@@ -14,7 +14,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > neutral-drift baseline. Driftline measures how far life rises above it.
 
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
-> fixed-point types and the counter-based PRNG exist; the simulation kernel does not yet. The design is in
+> fixed-point types and the counter-based PRNG exist; the simulation kernel does
+> not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)

@@ -23,8 +23,11 @@ fn organism_tick<G: BlockFn>(seed: u64, tick: u64, id: u64) -> u64 {
     u64::from(heading) ^ u64::from(mutates) ^ u64::from(divides) ^ d.next_u64()
 }
 
+/// Folds every word, so the compiler cannot skip computing any of them.
 fn block_only<G: BlockFn>(seed: u64, tick: u64, id: u64) -> u64 {
-    u64::from(G::block(&Key::entity(seed, tick, id, 0))[0])
+    G::block(&Key::entity(seed, tick, id, 0))
+        .iter()
+        .fold(0, |acc, &w| acc ^ u64::from(w))
 }
 
 /// Best of `REPEATS` runs, in tenths of a nanosecond per organism-tick.
