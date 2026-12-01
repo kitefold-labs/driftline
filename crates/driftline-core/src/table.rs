@@ -58,7 +58,11 @@ impl<'a> Table<'a> {
         // |high - low| < 2^32 and remainder < 2^30, so the product fits in i64. Wrapping avoids
         // the overflow-checked i64 multiply, which wasm32 compiles to a 128-bit call.
         let delta = (high - low).wrapping_mul(offset % step);
+        // Divide the whole scaled value, not just `delta`, so the result rounds toward zero
+        // rather than toward `low`. |low << step_shift| <= 2^61 and |delta| < 2^62, so the
+        // sum fits in i64.
+        let scaled = (low << self.step_shift) + delta;
         // The interpolated value lies between two Fx samples.
-        Fx::from_raw(i32::try_from(low + delta / step).expect("between two Fx samples"))
+        Fx::from_raw(i32::try_from(scaled / step).expect("between two Fx samples"))
     }
 }

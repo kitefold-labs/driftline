@@ -49,16 +49,17 @@ fn table_golden_values() {
         (32_768, 30_001),
         (49_152, 20_000),
         (65_536, 65_536),
-        // Midpoints: 0+10000/2, 10000+20001/2 (10000.5 -> 10000), 30001-10001/2
-        // (-5000.5 -> -5000), 20000+45536/2.
+        // Midpoints: 0+10000/2, 10000+20001/2 (20000.5 -> 20000), 30001-10001/2
+        // (25000.5 -> 25000), 20000+45536/2. The value rounds toward zero, falling or rising.
         (8_192, 5_000),
         (24_576, 20_000),
-        (40_960, 25_001),
+        (40_960, 25_000),
         (57_344, 42_768),
-        // One raw unit past a sample, rounded toward zero in both directions.
+        // One raw unit past a sample, rounded toward zero on rising and falling segments.
+        // 32769: 30001 - 10001/16384 = 30000.39 -> 30000.
         (1, 0),
         (16_385, 10_001),
-        (32_769, 30_001),
+        (32_769, 30_000),
         (32_767, 29_999),
         // Outside the table: the nearest end sample.
         (-1, 0),
@@ -88,9 +89,40 @@ fn table_with_widest_step_does_not_overflow() {
     let samples = [Fx::MIN, Fx::MAX];
     let table = Table::new(fx(-(1 << 30)), 30, &samples);
     assert_eq!(table.lookup(fx(-(1 << 30))), Fx::MIN);
-    // Midpoint: delta = 2^32 - 1, and delta * 2^29 / 2^30 = 2147483647.5 -> 2147483647,
-    // so the result is -2147483648 + 2147483647 = -1.
-    assert_eq!(table.lookup(fx(-(1 << 29))), fx(-1));
+    // Midpoint: (-2^31 * 2^30 + (2^32 - 1) * 2^29) / 2^30 = -0.5 -> 0.
+    assert_eq!(table.lookup(fx(-(1 << 29))), fx(0));
+}
+
+#[test]
+fn table_rounds_value_toward_zero_whatever_the_slope_or_sign() {
+    // Two-sample tables with step 2 raw, queried at the midpoint (true value x.5).
+    for (low, high, expected) in [
+        (0, 1, 0),
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, -1, 0),
+        (3, 6, 4),
+        (6, 3, 4),
+        (-3, -6, -4),
+        (-6, -3, -4),
+    ] {
+        let samples = [fx(low), fx(high)];
+        let table = Table::new(fx(0), 1, &samples);
+        assert_eq!(table.lookup(fx(1)), fx(expected), "samples [{low}, {high}]");
+    }
+}
+
+#[test]
+fn mirrored_table_gives_mirrored_values() {
+    let rising = [fx(0), fx(3)];
+    let falling = [fx(3), fx(0)];
+    let (forward, mirrored) = (
+        Table::new(fx(0), 2, &rising),
+        Table::new(fx(-4), 2, &falling),
+    );
+    for x in 0..=4 {
+        assert_eq!(forward.lookup(fx(x)), mirrored.lookup(fx(-x)), "x = {x}");
+    }
 }
 
 #[test]
