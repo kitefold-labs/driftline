@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "target": "merge",
+      "target_id": 5,
+      "action": "code_change",
+      "reply_md": "Merged `main` (lefthook hooks, the 95% coverage floor and the stricter lint baseline).\n\nOne file conflicted, `crates/driftline-core/tests/common/harness.rs`, in two places; both sides are kept:\n- Module doc line: this branch's mention of `grid_tile`, with `main`'s backticks around `MicroPatch`.\n- Top of file: `main`'s `#![allow(clippy::many_single_char_names)]`, followed by this branch's `use driftline_core::index::idx;`.\n\n`main`'s new lints also failed on this branch's files, which merged without conflict, so the merge commit fixes them:\n- `src/organisms.rs`: docs for the undocumented `Organism` fields and `is_empty`, and a `# Panics` section on `len`.\n- `tests/common/harness.rs`: `GRID_TILES` and `grid_tile` are `pub(crate)`, matching what `main` did to `ROUNDS` and `checksum`.\n- `tests/organisms.rs`, `tests/grid.rs`: `unwrap()` in helpers replaced with `expect(...)`; one `assert!(.. .is_empty())` became `assert_eq!(.., [])`.\n- `tests/alloc.rs`: `#![allow(unsafe_code)]`, because the counting `GlobalAlloc` cannot be written without `unsafe` and `main` now denies it workspace-wide. Worth a look: it is the only such allow in the workspace.\n\nChecked: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo doc` with `-D warnings`, `cargo test --workspace --locked` (debug and release), the wasm32 no-i128 and checksum checks, and `ci/coverage.sh` (100% lines) all pass. Not run here: `ci/check-lints.sh` (needs `jq`) and `shellcheck`, neither installed in the sandbox; no shell script or lint fixture changed.",
+      "commit": "f0e2b87f55134c34377b56e455a5a85ebaf3ff8e"
+    }
+  ]
+}
