@@ -21,14 +21,19 @@ const FIELDS: u32 = 6;
 /// swaps its two values every tick and never decays.
 pub const MAX_DIFFUSION_RATE: Fx = Fx::from_raw(Fx::ONE.to_raw() / 8);
 
+/// A conserved element tracked in the chemical fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Element {
+    /// Carbon.
     Carbon,
+    /// Nitrogen.
     Nitrogen,
+    /// Phosphorus.
     Phosphorus,
 }
 
 impl Element {
+    /// Every element, in field order.
     pub const ALL: [Self; 3] = [Self::Carbon, Self::Nitrogen, Self::Phosphorus];
 
     fn ordinal(self) -> u32 {
@@ -40,9 +45,12 @@ impl Element {
     }
 }
 
+/// Which form an element is held in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pool {
+    /// Dissolved inorganic nutrient, which diffuses.
     Inorganic,
+    /// Dead organic matter, which decomposes into inorganic.
     Detritus,
 }
 

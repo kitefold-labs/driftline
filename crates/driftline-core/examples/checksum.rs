@@ -4,6 +4,8 @@
 mod harness;
 
 /// Exported to the wasm host; the host compares it with the committed constant.
+// The wasm host finds the export by its unmangled name; nothing else here is unsafe.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn checksum() -> u64 {
     harness::checksum()

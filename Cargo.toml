@@ -8,9 +8,22 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/kitefold-labs/driftline"
 
+# General lint baseline. CI and the pre-commit hook run clippy with -D warnings,
+# so every "warn" here fails the build.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
 # Determinism gates (design doc section 4.1). The disallowed-* lists live in
 # crates/driftline-core/clippy.toml, so those two lints only bite in core.
-[workspace.lints.clippy]
 float_arithmetic = "deny"
 disallowed_types = "deny"
 disallowed_methods = "deny"
