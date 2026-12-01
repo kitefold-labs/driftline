@@ -2,11 +2,14 @@
 //! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
+//! `fold_micro` folds a MicroPatch run.
+//!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
 
+use driftline_core::micro::{Element, Pool, SIDE};
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
-use driftline_core::{Fx, Table, Wide, activation};
+use driftline_core::{Fx, MicroPatch, Table, Wide, activation};
 
 /// Number of operand pairs folded into the checksum.
 pub const ROUNDS: u32 = 20_000;
@@ -97,6 +100,7 @@ pub fn checksum() -> u64 {
         h.opt(Wide::checked_from_int(i64::from(a) << 18).map(Wide::to_raw));
     }
     fold_rng(&mut h);
+    fold_micro(&mut h);
     h.0
 }
 
@@ -133,6 +137,35 @@ fn fold_rng(h: &mut Fnv) {
             for _ in 0..20 {
                 h.word(u64::from(m.next_u32()));
             }
+        }
+    }
+}
+
+/// Folds a MicroPatch diffuse/decompose run: the canonical bytes after each of a few ticks.
+fn fold_micro(h: &mut Fnv) {
+    let mut rng = SplitMix64(0x0D21_F71E_5EED_0002);
+    let mut patch = MicroPatch::new();
+    for pool in [Pool::Inorganic, Pool::Detritus] {
+        for element in Element::ALL {
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    // Below 2^22 raw (64 whole units), so pool sums stay inside Fx.
+                    let v = Fx::from_raw(rng.next_i32() & 0x003F_FFFF);
+                    patch.set(pool, element, x, y, v).expect("in bounds");
+                }
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    for _ in 0..4 {
+        patch.diffuse(Fx::from_raw(10_000));
+        patch.decompose(Fx::from_raw(3_277));
+        bytes.clear();
+        patch.encode(&mut bytes);
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            h.word(u64::from_le_bytes(word));
         }
     }
 }

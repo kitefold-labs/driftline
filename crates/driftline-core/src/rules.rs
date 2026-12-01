@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+use crate::micro::MAX_DIFFUSION_RATE;
 use crate::{Fx, Wide};
 
 /// A validated rules file. Build one with `str::parse`.
@@ -17,6 +18,7 @@ use crate::{Fx, Wide};
 #[serde(deny_unknown_fields)]
 pub struct Rules {
     pub limits: Limits,
+    pub chemistry: Chemistry,
 }
 
 /// Configured maxima, in whole units.
@@ -29,6 +31,16 @@ pub struct Limits {
     pub max_store: i64,
     /// Most organisms on one tile.
     pub max_organisms_per_tile: i64,
+}
+
+/// Rates for the Micro chemical fields, as raw `Fx` values (`fraction * 65536`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chemistry {
+    /// Fraction of a cell-to-cell difference moved per tick, 0 to 16384 (1/4).
+    pub diffusion_rate: i64,
+    /// Fraction of detritus converted to inorganic per tick, 0 to 65536 (1).
+    pub decomposition_rate: i64,
 }
 
 /// Why a rules file was rejected.
@@ -79,6 +91,7 @@ impl FromStr for Rules {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let rules: Rules = toml::from_str(s).map_err(RulesError::Parse)?;
         rules.limits.validate()?;
+        rules.chemistry.validate()?;
         Ok(rules)
     }
 }
@@ -100,6 +113,21 @@ impl Limits {
         fits_in_wide(("limits.max_energy", self.max_energy), per_tile)?;
         fits_in_wide(("limits.max_store", self.max_store), per_tile)?;
         Ok(())
+    }
+}
+
+impl Chemistry {
+    fn validate(&self) -> Result<(), RulesError> {
+        in_range(
+            "chemistry.diffusion_rate",
+            self.diffusion_rate,
+            i64::from(MAX_DIFFUSION_RATE.to_raw()),
+        )?;
+        in_range(
+            "chemistry.decomposition_rate",
+            self.decomposition_rate,
+            i64::from(Fx::ONE.to_raw()),
+        )
     }
 }
 
@@ -130,8 +158,8 @@ fn in_range(key: &'static str, value: i64, max: i64) -> Result<(), RulesError> {
 mod tests {
     use super::*;
 
-    const VALID: &str =
-        "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n";
+    const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n\
+         [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\n";
 
     #[test]
     fn valid_file_loads() {
@@ -144,6 +172,55 @@ mod tests {
                 max_organisms_per_tile: 65536
             }
         );
+        assert_eq!(
+            rules.chemistry,
+            Chemistry {
+                diffusion_rate: 8192,
+                decomposition_rate: 3277
+            }
+        );
+    }
+
+    #[test]
+    fn chemistry_rate_bounds_are_accepted() {
+        let text = VALID
+            .replace("diffusion_rate = 8192", "diffusion_rate = 16384")
+            .replace("decomposition_rate = 3277", "decomposition_rate = 65536");
+        assert!(text.parse::<Rules>().is_ok());
+    }
+
+    #[test]
+    fn diffusion_rate_above_a_quarter_is_rejected_and_named() {
+        let text = VALID.replace("diffusion_rate = 8192", "diffusion_rate = 16385");
+        let err = text.parse::<Rules>().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "chemistry.diffusion_rate = 16385 is out of range: must be 0 to 16384"
+        );
+    }
+
+    #[test]
+    fn decomposition_rate_above_one_or_negative_is_rejected_and_named() {
+        for bad in ["65537", "-1"] {
+            let text = VALID.replace(
+                "decomposition_rate = 3277",
+                &format!("decomposition_rate = {bad}"),
+            );
+            let err = text.parse::<Rules>().unwrap_err();
+            assert!(
+                err.to_string().starts_with(&format!(
+                    "chemistry.decomposition_rate = {bad} is out of range"
+                )),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_chemistry_section_is_rejected() {
+        let text = VALID.split("[chemistry]").next().unwrap();
+        let err = text.parse::<Rules>().unwrap_err();
+        assert!(err.to_string().contains("chemistry"), "{err}");
     }
 
     #[test]

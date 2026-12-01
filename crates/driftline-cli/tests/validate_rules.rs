@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const VALID: &str =
-    "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n";
+const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n\
+     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\n";
 
 fn validate(name: &str, text: &str) -> Output {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -38,6 +38,18 @@ fn overflowing_value_prints_the_key_and_exits_non_zero() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
         stderr.contains("limits.max_energy = 40000 is out of range"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn out_of_range_rate_prints_the_key_and_exits_non_zero() {
+    let text = VALID.replace("diffusion_rate = 8192", "diffusion_rate = 20000");
+    let out = validate("rate.toml", &text);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("chemistry.diffusion_rate = 20000 is out of range"),
         "{stderr}"
     );
 }
