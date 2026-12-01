@@ -63,15 +63,18 @@ and compares its checksum with the native one under Node. `ci/check-lints.sh`
 needs `jq`. CI runs all of the above on x86_64 and ARM64 for every pull request.
 
 Beyond the determinism gates, the workspace enables `clippy::pedantic` and
-requires docs on every public item, with no `unsafe` and no `unwrap` outside
-tests (`[workspace.lints]` in `Cargo.toml`). CI also builds the docs with
+requires docs on every public item, with no `unwrap` outside tests and no
+`unsafe` except the wasm export's `#[unsafe(no_mangle)]` (`[workspace.lints]` in
+`Cargo.toml`). Unit tests go in their own `tests.rs` file next to the code
+(`mod tests;`), so the coverage floor measures library code only. CI also builds the docs with
 warnings denied and runs `shellcheck` on `ci/*.sh`.
 
 ### Git hooks
 
 [lefthook](https://lefthook.dev) runs the fast checks before each commit
 (`rustfmt`, `clippy`, `shellcheck` on staged scripts) and the tests with the
-coverage floor before each push. Install lefthook 2.x once (for example with
+coverage floor, plus the docs build, before each push. The push checks run on
+your working tree, not on the commits being pushed. Install lefthook 2.x once (for example with
 `brew install lefthook` or `npm install -g lefthook`), plus the tools the hooks
 call, then enable the hooks in your clone:
 

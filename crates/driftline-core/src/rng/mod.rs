@@ -168,18 +168,3 @@ impl Draws {
         lo | (hi << 32)
     }
 }
-
-#[cfg(test)]
-impl Draws {
-    /// A cursor over a hand-written block, for tests of the sampling code.
-    /// Words past the hand-written block come from the ChaCha8 stream of a fixed key.
-    pub(crate) fn from_block(block: Block) -> Self {
-        Self {
-            key: Key::world(0, 0, 0),
-            generate: ChaCha8::block_at,
-            counter: 0,
-            block,
-            next: 0,
-        }
-    }
-}

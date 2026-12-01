@@ -3,8 +3,9 @@
 # See "Git hooks" in the README for installing lefthook itself.
 min_version: 2.0.0
 
-# Fast checks on every commit. They read the working tree, so stage everything you
-# mean to commit before they run.
+# Fast checks on every commit. lefthook hides unstaged edits to tracked files while
+# these run, so they check what is staged; untracked files stay visible, so a new
+# file you forgot to `git add` can still let a check pass. CI checks the commit itself.
 pre-commit:
   parallel: true
   jobs:
@@ -12,15 +13,20 @@ pre-commit:
       glob: "*.rs"
       run: cargo fmt --all --check
     - name: clippy
-      glob: "*.{rs,toml}"
+      glob: "*.{rs,toml,lock}"
       run: cargo clippy --workspace --all-targets --locked -- -D warnings
     - name: shellcheck
       glob: "*.sh"
       run: shellcheck {staged_files}
 
-# The full test suite with the coverage floor, before anything leaves the machine.
-# This is the slow one; CI runs the same script.
+# The full test suite with the coverage floor, and the docs, before anything leaves
+# the machine. These run on the working tree, not on the commits being pushed.
+# CI runs the same commands.
 pre-push:
   jobs:
     - name: tests and coverage
       run: ci/coverage.sh --summary-only
+    - name: rustdoc
+      run: cargo doc --workspace --no-deps --locked
+      env:
+        RUSTDOCFLAGS: -D warnings

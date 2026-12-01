@@ -57,9 +57,10 @@ impl Fx {
     }
 
     /// The whole part, rounded toward zero.
-    ///
-    /// # Panics
-    /// Never: a quotient by 65536 always fits in `i32`.
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "cannot panic: a quotient by 65536 always fits in i32"
+    )]
     #[must_use]
     pub fn to_int(self) -> i32 {
         i32::try_from(i64::from(self.0) / SCALE).expect("a quotient by 65536 fits in i32")
