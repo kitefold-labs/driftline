@@ -13,8 +13,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > tide, where what the sea discards feeds new life. In evolution, it is the
 > neutral-drift baseline. Driftline measures how far life rises above it.
 
-> Status: **early Phase 1**. The Cargo workspace, lint gates and CI exist; the
-> simulation kernel does not yet. The design is in
+> Status: **early Phase 1**. The Cargo workspace, lint gates, CI and the `Fx`/`Wide`
+> fixed-point types exist; the simulation kernel does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)
@@ -48,14 +48,17 @@ cargo test                 # also run with --release: overflow must panic there 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 ci/check-lints.sh          # proves each determinism lint rejects a violation
+ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target; fails on 128-bit arithmetic
 ```
 
 `driftline-core` denies float types and arithmetic, platform-dependent libm
 functions, `HashMap`/`HashSet`, wall-clock time and `usize` in type positions by
 lint (`crates/driftline-core/clippy.toml`). Lossy `as` casts are denied
 workspace-wide, and overflow panics in every profile, including fixed-point
-`Fx`/`Wide` arithmetic. `ci/check-lints.sh` needs `jq`. CI runs all of the above on x86_64 and
-ARM64 for every pull request.
+`Fx`/`Wide` arithmetic. `Fx` and `Wide` round toward zero and use no 128-bit
+arithmetic, so wasm32 stays on native instructions; CI checks the wasm32 build
+and compares its checksum with the native one under Node. `ci/check-lints.sh`
+needs `jq`. CI runs all of the above on x86_64 and ARM64 for every pull request.
 
 To check a rules file:
 

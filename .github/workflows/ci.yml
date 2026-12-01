@@ -43,3 +43,15 @@ jobs:
       - run: cargo test --workspace --locked
       # Release run proves overflow still panics with optimisations on.
       - run: cargo test --workspace --locked --release
+
+  wasm:
+    name: wasm32
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install
+      - run: rustup target add wasm32-unknown-unknown
+      - name: No 128-bit arithmetic in the wasm32 build
+        run: ci/check-wasm-no-i128.sh
+      - name: wasm32 checksum matches the committed native value
+        run: node ci/check-wasm-checksum.mjs target/wasm32-unknown-unknown/release/examples/checksum.wasm
