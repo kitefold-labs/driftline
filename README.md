@@ -50,8 +50,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 ci/check-lints.sh          # proves each determinism lint rejects a violation
 ```
 
-`driftline-core` denies floats, `HashMap`/`HashSet` and `usize` by lint
-(`crates/driftline-core/clippy.toml`). CI runs all of the above on x86_64 and
+`driftline-core` denies float types and arithmetic, platform-dependent libm
+functions, `HashMap`/`HashSet`, wall-clock time and `usize` in type positions by
+lint (`crates/driftline-core/clippy.toml`). Lossy `as` casts are denied
+workspace-wide, and overflow panics in every profile, including fixed-point
+`Fx`/`Wide` arithmetic. `ci/check-lints.sh` needs `jq`. CI runs all of the above on x86_64 and
 ARM64 for every pull request.
 
 To check a rules file:

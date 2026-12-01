@@ -95,16 +95,27 @@ impl Limits {
             wide_max,
         )?;
 
-        // A tile's summed stores are held in one `Wide`.
-        Wide::from_num(self.max_store)
-            .checked_mul_int(self.max_organisms_per_tile)
-            .ok_or(RulesError::ProductOverflow {
-                a: "limits.max_store",
-                b: "limits.max_organisms_per_tile",
-                max: wide_max,
-            })?;
+        // A tile's summed energy and summed stores are each held in one `Wide`.
+        let per_tile = ("limits.max_organisms_per_tile", self.max_organisms_per_tile);
+        fits_in_wide(("limits.max_energy", self.max_energy), per_tile)?;
+        fits_in_wide(("limits.max_store", self.max_store), per_tile)?;
         Ok(())
     }
+}
+
+/// Checks that `a × b` fits in `Wide`. `a` must already fit in `Fx`.
+fn fits_in_wide(
+    (a, a_value): (&'static str, i64),
+    (b, b_value): (&'static str, i64),
+) -> Result<(), RulesError> {
+    Wide::from_num(a_value)
+        .checked_mul_int(b_value)
+        .map(|_| ())
+        .ok_or(RulesError::ProductOverflow {
+            a,
+            b,
+            max: Wide::MAX.to_num(),
+        })
 }
 
 fn in_range(key: &'static str, value: i64, max: i64) -> Result<(), RulesError> {
@@ -190,6 +201,26 @@ mod tests {
                 RulesError::OutOfRange {
                     key: "limits.max_store",
                     value: -1,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn energy_product_overflow_is_rejected_and_named() {
+        // Each value fits on its own; 32767 x 2^33 does not fit in Wide.
+        let text = VALID
+            .replace("max_energy = 1024", "max_energy = 32767")
+            .replace("= 65536", "= 8589934592");
+        let err = text.parse::<Rules>().unwrap_err();
+        assert!(
+            matches!(
+                err,
+                RulesError::ProductOverflow {
+                    a: "limits.max_energy",
+                    b: "limits.max_organisms_per_tile",
                     ..
                 }
             ),
