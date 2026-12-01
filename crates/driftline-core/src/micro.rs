@@ -15,8 +15,11 @@ pub const SIDE: u32 = 128;
 pub const CELLS: u32 = SIDE * SIDE;
 /// Fields per cell: two pools times three elements.
 const FIELDS: u32 = 6;
-/// Largest diffusion rate: four outgoing edges at this rate cannot overdraw a cell.
-pub const MAX_DIFFUSION_RATE: Fx = Fx::from_raw(Fx::ONE.to_raw() / 4);
+/// Largest diffusion rate, 1/8. A cell has up to four edges, so at this rate it moves at
+/// most halfway to each neighbour's level: it cannot be overdrawn and cannot overshoot.
+/// Above 1/8 cell-scale patterns oscillate instead of smoothing; at 1/4 a checkerboard
+/// swaps its two values every tick and never decays.
+pub const MAX_DIFFUSION_RATE: Fx = Fx::from_raw(Fx::ONE.to_raw() / 8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Element {
@@ -79,10 +82,21 @@ impl std::error::Error for DecodeError {}
 ///
 /// Field order is inorganic C, N, P, then detritus C, N, P; each field is `CELLS` values in
 /// row-major order (`y * 128 + x`). Pools are never negative.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct MicroPatch {
     data: Vec<Fx>,
+    /// Start-of-step snapshot for `diffuse`, kept so a tick allocates nothing. Not state:
+    /// it is left out of equality and the encoding.
+    scratch: Vec<Fx>,
 }
+
+impl PartialEq for MicroPatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+    }
+}
+
+impl Eq for MicroPatch {}
 
 impl Default for MicroPatch {
     fn default() -> Self {
@@ -96,6 +110,7 @@ impl MicroPatch {
     pub fn new() -> Self {
         Self {
             data: vec![Fx::ZERO; idx(FIELDS * CELLS)],
+            scratch: vec![Fx::ZERO; idx(CELLS)],
         }
     }
 
@@ -144,16 +159,24 @@ impl MicroPatch {
     /// row-major order, each cell's right edge then its down edge; the patch boundary is closed.
     /// An edge moves `(a - b) * rate` (rounded toward zero) from `a`'s cell to `b`'s, once.
     ///
+    /// Because each flux rounds toward zero, a difference below `1 / rate` raw units moves
+    /// nothing. A field therefore settles with gradients of up to that much per cell left
+    /// in place, and the smaller the rate, the coarser that floor: at a rate of 0.001,
+    /// differences under about 0.015 units per cell never diffuse. Totals stay exact.
+    ///
     /// # Panics
-    /// If `rate` is outside `0..=MAX_DIFFUSION_RATE`, or a pool overflows `Fx`.
+    /// If `rate` is outside `0..=MAX_DIFFUSION_RATE`.
     pub fn diffuse(&mut self, rate: Fx) {
         assert!(
             (Fx::ZERO..=MAX_DIFFUSION_RATE).contains(&rate),
-            "diffusion rate must be within 0 to 1/4"
+            "diffusion rate must be within 0 to 1/8"
         );
+        let Self { data, scratch } = self;
+        let snapshot = &mut scratch[..idx(CELLS)];
         for element in Element::ALL {
-            let snapshot = self.field(Pool::Inorganic, element).to_vec();
-            let live = self.field_mut(Pool::Inorganic, element);
+            let start = Self::field_start(Pool::Inorganic, element);
+            let live = &mut data[idx(start)..idx(start + CELLS)];
+            snapshot.copy_from_slice(live);
             for y in 0..SIDE {
                 for x in 0..SIDE {
                     let from = y * SIDE + x;
@@ -175,7 +198,9 @@ impl MicroPatch {
     /// the remainder stays detritus.
     ///
     /// # Panics
-    /// If `rate` is outside `0..=1`, or an inorganic pool overflows `Fx`.
+    /// If `rate` is outside `0..=1`, or an inorganic pool overflows `Fx`. Like any overflow
+    /// in core that is a bug, not a state to recover from: cells before the overflowing one
+    /// have already been updated.
     pub fn decompose(&mut self, rate: Fx) {
         assert!(
             (Fx::ZERO..=Fx::ONE).contains(&rate),
@@ -223,6 +248,9 @@ impl MicroPatch {
         if data.iter().any(|v| *v < Fx::ZERO) {
             return Err(DecodeError::Negative);
         }
-        Ok(Self { data })
+        Ok(Self {
+            data,
+            scratch: vec![Fx::ZERO; idx(CELLS)],
+        })
     }
 }

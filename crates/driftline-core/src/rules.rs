@@ -37,7 +37,7 @@ pub struct Limits {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chemistry {
-    /// Fraction of a cell-to-cell difference moved per tick, 0 to 16384 (1/4).
+    /// Fraction of a cell-to-cell difference moved per tick, 0 to 8192 (1/8).
     pub diffusion_rate: i64,
     /// Fraction of detritus converted to inorganic per tick, 0 to 65536 (1).
     pub decomposition_rate: i64,
@@ -183,19 +183,18 @@ mod tests {
 
     #[test]
     fn chemistry_rate_bounds_are_accepted() {
-        let text = VALID
-            .replace("diffusion_rate = 8192", "diffusion_rate = 16384")
-            .replace("decomposition_rate = 3277", "decomposition_rate = 65536");
+        // VALID already has diffusion_rate at its maximum, 8192.
+        let text = VALID.replace("decomposition_rate = 3277", "decomposition_rate = 65536");
         assert!(text.parse::<Rules>().is_ok());
     }
 
     #[test]
-    fn diffusion_rate_above_a_quarter_is_rejected_and_named() {
-        let text = VALID.replace("diffusion_rate = 8192", "diffusion_rate = 16385");
+    fn diffusion_rate_above_an_eighth_is_rejected_and_named() {
+        let text = VALID.replace("diffusion_rate = 8192", "diffusion_rate = 8193");
         let err = text.parse::<Rules>().unwrap_err();
         assert_eq!(
             err.to_string(),
-            "chemistry.diffusion_rate = 16385 is out of range: must be 0 to 16384"
+            "chemistry.diffusion_rate = 8193 is out of range: must be 0 to 8192"
         );
     }
 

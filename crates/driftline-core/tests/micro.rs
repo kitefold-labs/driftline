@@ -89,10 +89,10 @@ fn point_source_spreads_to_its_four_neighbours() {
     let mut p = MicroPatch::new();
     put(&mut p, Pool::Inorganic, C, 10, 10, Fx::from_int(16));
     p.diffuse(MAX_DIFFUSION_RATE);
-    // Each edge moves 16 * 1/4 = 4; the source keeps 0.
-    assert_eq!(at(&p, Pool::Inorganic, C, 10, 10), Fx::ZERO);
+    // Each edge moves 16 * 1/8 = 2; the source keeps 8.
+    assert_eq!(at(&p, Pool::Inorganic, C, 10, 10), Fx::from_int(8));
     for (x, y) in [(9, 10), (11, 10), (10, 9), (10, 11)] {
-        assert_eq!(at(&p, Pool::Inorganic, C, x, y), Fx::from_int(4));
+        assert_eq!(at(&p, Pool::Inorganic, C, x, y), Fx::from_int(2));
     }
     assert_eq!(at(&p, Pool::Inorganic, C, 11, 11), Fx::ZERO);
     // Other elements and detritus do not move.
@@ -102,17 +102,51 @@ fn point_source_spreads_to_its_four_neighbours() {
 #[test]
 fn diffusion_rounds_each_flux_toward_zero_and_keeps_the_remainder() {
     let mut p = MicroPatch::new();
-    // 7 raw * 1/4 = 1.75 -> 1 per edge; source keeps 3, and the sum is still 7.
-    put(&mut p, Pool::Inorganic, C, 5, 5, fx(7));
+    // 15 raw * 1/8 = 1.875 -> 1 per edge; source keeps 11, and the sum is still 15.
+    put(&mut p, Pool::Inorganic, C, 5, 5, fx(15));
     p.diffuse(MAX_DIFFUSION_RATE);
-    assert_eq!(at(&p, Pool::Inorganic, C, 5, 5), fx(3));
+    assert_eq!(at(&p, Pool::Inorganic, C, 5, 5), fx(11));
     assert_eq!(at(&p, Pool::Inorganic, C, 6, 5), fx(1));
-    assert_eq!(p.total(C), Wide::from_raw(7));
-    // A difference too small to move one raw unit moves nothing.
+    assert_eq!(p.total(C), Wide::from_raw(15));
+    // A difference too small to move one raw unit (below 1 / rate = 8) moves nothing.
     let mut q = MicroPatch::new();
-    put(&mut q, Pool::Inorganic, C, 5, 5, fx(3));
+    put(&mut q, Pool::Inorganic, C, 5, 5, fx(7));
     q.diffuse(MAX_DIFFUSION_RATE);
-    assert_eq!(at(&q, Pool::Inorganic, C, 5, 5), fx(3));
+    assert_eq!(at(&q, Pool::Inorganic, C, 5, 5), fx(7));
+}
+
+/// At the maximum rate a checkerboard, the pattern most prone to overshoot, flattens in
+/// one tick instead of swapping its two values for ever (as it would at 1/4).
+#[test]
+fn checkerboard_smooths_at_the_maximum_rate() {
+    let mut p = MicroPatch::new();
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let v = if (x + y) % 2 == 0 { 16 } else { 0 };
+            put(&mut p, Pool::Inorganic, C, x, y, Fx::from_int(v));
+        }
+    }
+    let want = p.total(C);
+    p.diffuse(MAX_DIFFUSION_RATE);
+    // An interior cell has four edges of 16 * 1/8 = 2: 16 - 8 and 0 + 8.
+    assert_eq!(at(&p, Pool::Inorganic, C, 50, 50), Fx::from_int(8));
+    assert_eq!(at(&p, Pool::Inorganic, C, 51, 50), Fx::from_int(8));
+    assert_eq!(p.total(C), want);
+}
+
+/// The snapshot buffer is working storage, not state.
+#[test]
+fn equality_and_encoding_ignore_diffusion_scratch() {
+    let mut p = random_patch(5);
+    p.diffuse(fx(8_000));
+    let mut bytes = Vec::new();
+    p.encode(&mut bytes);
+    let fresh = MicroPatch::decode(&bytes).unwrap();
+    assert_eq!(p, fresh);
+    let (mut a, mut b) = (p, fresh);
+    a.diffuse(fx(8_000));
+    b.diffuse(fx(8_000));
+    assert_eq!(a, b);
 }
 
 #[test]
@@ -122,11 +156,11 @@ fn edges_are_closed() {
         put(&mut p, Pool::Inorganic, C, x, y, Fx::from_int(16));
     }
     p.diffuse(MAX_DIFFUSION_RATE);
-    // A corner has two edges: it keeps 16 - 2 * 4.
-    assert_eq!(at(&p, Pool::Inorganic, C, 0, 0), Fx::from_int(8));
+    // A corner has two edges: it keeps 16 - 2 * 2.
+    assert_eq!(at(&p, Pool::Inorganic, C, 0, 0), Fx::from_int(12));
     assert_eq!(
         at(&p, Pool::Inorganic, C, SIDE - 1, SIDE - 1),
-        Fx::from_int(8)
+        Fx::from_int(12)
     );
     assert_eq!(p.total(C), Wide::from_int(32));
     // The right column does not wrap to the next row's left column.
@@ -169,7 +203,7 @@ fn random_fields_conserve_every_element_each_tick() {
         let mut p = random_patch(seed);
         let want = totals(&p);
         for tick in 0..50 {
-            p.diffuse(fx(10_000));
+            p.diffuse(fx(8_000));
             assert_eq!(totals(&p), want, "seed {seed} tick {tick}");
         }
     }
@@ -234,7 +268,7 @@ fn diffusion_and_decomposition_together_conserve_totals() {
     let mut p = random_patch(3);
     let want = totals(&p);
     for tick in 0..30 {
-        p.diffuse(fx(12_000));
+        p.diffuse(MAX_DIFFUSION_RATE);
         p.decompose(fx(3_277));
         assert_eq!(totals(&p), want, "tick {tick}");
     }
@@ -272,7 +306,7 @@ fn encoding_layout_is_pinned() {
 #[test]
 fn encoding_round_trips() {
     let mut p = random_patch(4);
-    p.diffuse(fx(9_000));
+    p.diffuse(fx(7_000));
     let mut out = Vec::new();
     p.encode(&mut out);
     assert_eq!(MicroPatch::decode(&out), Ok(p));

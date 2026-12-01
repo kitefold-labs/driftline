@@ -158,7 +158,7 @@ fn fold_micro(h: &mut Fnv) {
     }
     let mut bytes = Vec::new();
     for _ in 0..4 {
-        patch.diffuse(Fx::from_raw(10_000));
+        patch.diffuse(Fx::from_raw(8_000));
         patch.decompose(Fx::from_raw(3_277));
         bytes.clear();
         patch.encode(&mut bytes);
