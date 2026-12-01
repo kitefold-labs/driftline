@@ -14,10 +14,19 @@ repository = "https://github.com/kitefold-labs/driftline"
 float_arithmetic = "deny"
 disallowed_types = "deny"
 disallowed_methods = "deny"
+# `as` casts truncate or wrap silently even with overflow checks on.
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
 
 # Overflow is a bug, never a behaviour: checked in every profile.
+# overflow-checks covers primitive integer arithmetic. The `fixed` crate guards
+# Fx/Wide multiply, divide and from_num with debug_assert!, so those wrap
+# silently unless debug-assertions is on too.
 [profile.dev]
 overflow-checks = true
+debug-assertions = true
 
 [profile.release]
 overflow-checks = true
+debug-assertions = true
