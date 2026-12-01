@@ -1,0 +1,26 @@
+# Git hooks, run by lefthook (https://lefthook.dev). Install once per clone:
+#   lefthook install
+# See "Git hooks" in the README for installing lefthook itself.
+min_version: 2.0.0
+
+# Fast checks on every commit. They read the working tree, so stage everything you
+# mean to commit before they run.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: rustfmt
+      glob: "*.rs"
+      run: cargo fmt --all --check
+    - name: clippy
+      glob: "*.{rs,toml}"
+      run: cargo clippy --workspace --all-targets --locked -- -D warnings
+    - name: shellcheck
+      glob: "*.sh"
+      run: shellcheck {staged_files}
+
+# The full test suite with the coverage floor, before anything leaves the machine.
+# This is the slow one; CI runs the same script.
+pre-push:
+  jobs:
+    - name: tests and coverage
+      run: ci/coverage.sh --summary-only

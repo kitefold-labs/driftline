@@ -16,6 +16,7 @@ use crate::{Fx, Wide};
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    /// Configured maxima.
     pub limits: Limits,
 }
 
@@ -38,14 +39,20 @@ pub enum RulesError {
     Parse(toml::de::Error),
     /// A value is negative or above what its fixed-point type can hold.
     OutOfRange {
+        /// The offending key, as `section.key`.
         key: &'static str,
+        /// The value in the file.
         value: i64,
+        /// The largest value allowed.
         max: i64,
     },
     /// The product of two maxima does not fit in `Wide`.
     ProductOverflow {
+        /// The first key of the product.
         a: &'static str,
+        /// The second key of the product.
         b: &'static str,
+        /// The largest product allowed, in whole units.
         max: i64,
     },
 }
@@ -128,7 +135,22 @@ fn in_range(key: &'static str, value: i64, max: i64) -> Result<(), RulesError> {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
     use super::*;
+
+    #[test]
+    fn only_parse_errors_have_a_source() {
+        let parse = "not toml".parse::<Rules>().unwrap_err();
+        assert!(matches!(parse, RulesError::Parse(_)));
+        assert!(parse.source().is_some());
+        let range = RulesError::OutOfRange {
+            key: "limits.max_store",
+            value: -1,
+            max: 1,
+        };
+        assert!(range.source().is_none());
+    }
 
     const VALID: &str =
         "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n";

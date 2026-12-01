@@ -189,3 +189,17 @@ fn mul_int_matches_i64_checked_mul() {
         }
     }
 }
+
+#[test]
+fn compound_assignment_matches_the_operators() {
+    let mut a = fx(100);
+    a += fx(23);
+    assert_eq!(a, fx(123));
+    a -= fx(200);
+    assert_eq!(a, fx(-77));
+    let mut w = Wide::from_raw(5);
+    w += Wide::from_raw(-8);
+    assert_eq!(w, Wide::from_raw(-3));
+    w -= Wide::from_raw(4);
+    assert_eq!(w, Wide::from_raw(-7));
+}

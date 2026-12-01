@@ -5,11 +5,14 @@
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
 
+// Operands are named a, b, x, y, v, w as in the arithmetic they exercise.
+#![allow(clippy::many_single_char_names)]
+
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
 use driftline_core::{Fx, Table, Wide, activation};
 
 /// Number of operand pairs folded into the checksum.
-pub const ROUNDS: u32 = 20_000;
+pub(crate) const ROUNDS: u32 = 20_000;
 
 struct SplitMix64(u64);
 
@@ -58,7 +61,7 @@ const SAMPLES: [Fx; 5] = [
     Fx::from_raw(65_536),
 ];
 
-pub fn checksum() -> u64 {
+pub(crate) fn checksum() -> u64 {
     let table = Table::new(Fx::from_raw(-65_536), 15, &SAMPLES[..5]);
     let mut rng = SplitMix64(0x0D21_F71E_5EED_0001);
     let mut h = Fnv(0xCBF2_9CE4_8422_2325);

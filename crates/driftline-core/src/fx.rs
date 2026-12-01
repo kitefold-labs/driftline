@@ -19,9 +19,13 @@ pub(crate) const SCALE: i64 = 1 << FRAC_BITS;
 pub struct Fx(i32);
 
 impl Fx {
+    /// Zero.
     pub const ZERO: Self = Self(0);
+    /// One whole unit (raw 65536).
     pub const ONE: Self = Self(1 << FRAC_BITS);
+    /// The most negative value.
     pub const MIN: Self = Self(i32::MIN);
+    /// The largest value.
     pub const MAX: Self = Self(i32::MAX);
 
     /// Builds a value from its raw representation (`value * 65536`).
@@ -30,6 +34,7 @@ impl Fx {
         Self(raw)
     }
 
+    /// The raw representation (`value * 65536`).
     #[must_use]
     pub const fn to_raw(self) -> i32 {
         self.0
@@ -52,6 +57,9 @@ impl Fx {
     }
 
     /// The whole part, rounded toward zero.
+    ///
+    /// # Panics
+    /// Never: a quotient by 65536 always fits in `i32`.
     #[must_use]
     pub fn to_int(self) -> i32 {
         i32::try_from(i64::from(self.0) / SCALE).expect("a quotient by 65536 fits in i32")
@@ -63,11 +71,13 @@ impl Fx {
         Wide::from_raw(i64::from(self.0))
     }
 
+    /// Exact sum. `None` on overflow.
     #[must_use]
     pub fn checked_add(self, rhs: Self) -> Option<Self> {
         self.0.checked_add(rhs.0).map(Self)
     }
 
+    /// Exact difference. `None` on overflow.
     #[must_use]
     pub fn checked_sub(self, rhs: Self) -> Option<Self> {
         self.0.checked_sub(rhs.0).map(Self)

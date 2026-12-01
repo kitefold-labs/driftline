@@ -41,6 +41,9 @@ impl<'a> Table<'a> {
     }
 
     /// Value at `x`: exact at sample inputs, linear between them, rounded toward zero.
+    ///
+    /// # Panics
+    /// Never for a table built by `new`, whose bounds keep every step in range.
     #[must_use]
     pub fn lookup(&self, x: Fx) -> Fx {
         let x = i64::from(x.to_raw());

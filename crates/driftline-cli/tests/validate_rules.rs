@@ -8,12 +8,12 @@ const VALID: &str =
 
 fn validate(name: &str, text: &str) -> Output {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, text).unwrap();
+    std::fs::write(&path, text).expect("write the rules file");
     Command::new(env!("CARGO_BIN_EXE_driftline-cli"))
         .arg("validate-rules")
         .arg(&path)
         .output()
-        .unwrap()
+        .expect("run driftline-cli")
 }
 
 #[test]
@@ -49,4 +49,33 @@ fn missing_file_exits_non_zero() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_driftline-cli"))
+        .args(args)
+        .output()
+        .expect("run driftline-cli")
+}
+
+#[test]
+fn wrong_argument_count_prints_usage_and_exits_two() {
+    for args in [&[][..], &["validate-rules"], &["validate-rules", "a", "b"]] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("usage: driftline-cli validate-rules"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn unknown_command_is_named_and_exits_two() {
+    let out = run(&["simulate", "rules.toml"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("unknown command `simulate`"), "{stderr}");
+    assert!(stderr.contains("usage:"), "{stderr}");
 }

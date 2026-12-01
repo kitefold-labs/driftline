@@ -88,3 +88,8 @@ disallowed-methods = [
     { path = "f64::cbrt", reason = "libm results differ across platforms; use an integer table" },
     { path = "f64::hypot", reason = "libm results differ across platforms; use an integer table" },
 ]
+
+# Algorithm names in prose, not code items, for clippy::doc_markdown. ".." keeps the defaults.
+doc-valid-idents = ["ChaCha", "ChaCha8", "SplitMix64", ".."]
+# Tests may unwrap; library code must say why with `expect`.
+allow-unwrap-in-tests = true

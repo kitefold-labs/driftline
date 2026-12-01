@@ -253,7 +253,7 @@ fn below_is_uniform_on_small_ranges() {
 }
 
 /// With n = 3 * 2^30 a modulo reduction puts half the results below 2^30 instead of a
-/// third; unbiased sampling stays near 20_000 of 60_000 (sigma about 115).
+/// third; unbiased sampling stays near 20,000 of 60,000 (sigma about 115).
 #[test]
 fn below_has_no_modulo_bias_on_a_large_range() {
     large_range_check::<ChaCha8>("ChaCha8");

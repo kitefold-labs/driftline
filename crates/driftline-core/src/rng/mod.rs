@@ -25,8 +25,11 @@ pub type Block = [u32; 16];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Domain {
+    /// Draws for one organism or other entity.
     Entity = 0,
+    /// Draws for one tile.
     Tile = 1,
+    /// Draws for the whole world.
     World = 2,
 }
 
@@ -34,15 +37,20 @@ pub enum Domain {
 /// input, so two different keys never produce the same input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
+    /// The world's seed.
     pub world_seed: u64,
+    /// The tick the draws belong to.
     pub tick: u64,
+    /// What kind of thing `id` names.
     pub domain: Domain,
+    /// The entity or tile id; 0 for world draws.
     pub id: u64,
     /// Separates independent uses of the same `(tick, domain, id)`.
     pub salt: u32,
 }
 
 impl Key {
+    /// The key for an entity's draws.
     #[must_use]
     pub fn entity(world_seed: u64, tick: u64, entity_id: u64, salt: u32) -> Self {
         Self {
@@ -54,6 +62,7 @@ impl Key {
         }
     }
 
+    /// The key for a tile's draws.
     #[must_use]
     pub fn tile(world_seed: u64, tick: u64, tile_id: u16, salt: u32) -> Self {
         Self {
@@ -85,6 +94,7 @@ pub trait BlockFn {
     fn block_at(key: &Key, counter: u32) -> Block;
 
     /// The key's first block, which serves nearly every organism-tick on its own.
+    #[must_use]
     fn block(key: &Key) -> Block {
         Self::block_at(key, 0)
     }
@@ -111,6 +121,7 @@ pub struct Draws {
 }
 
 impl Draws {
+    /// A cursor at the start of `key`'s stream from generator `G`.
     #[must_use]
     pub fn new<G: BlockFn>(key: &Key) -> Self {
         Self {
