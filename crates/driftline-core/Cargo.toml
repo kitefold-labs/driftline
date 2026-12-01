@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+blake3 = { version = "1.8.9", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 

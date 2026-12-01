@@ -5,6 +5,9 @@
 
 pub mod activation;
 pub mod fx;
+pub mod gene;
+pub mod genome;
+pub mod genotypes;
 pub mod grid;
 pub mod index;
 pub mod micro;
@@ -16,6 +19,9 @@ pub mod wide;
 
 pub use activation::activation;
 pub use fx::Fx;
+pub use gene::{Condition, Gene, GeneError, GeneKind, HomologyId};
+pub use genome::{Genome, GenomeError};
+pub use genotypes::{Genotype, GenotypeId, GenotypeTable};
 pub use grid::SpatialGrid;
 pub use micro::MicroPatch;
 pub use organisms::{Organism, Organisms};
