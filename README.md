@@ -90,6 +90,20 @@ To check a rules file:
 cargo run -p driftline-cli -- validate-rules path/to/rules.toml
 ```
 
+A rules file needs both sections. `[limits]` values are whole units.
+`[chemistry]` rates are raw fixed-point fractions, where 65536 is 1.0:
+
+```toml
+[limits]
+max_energy = 1024
+max_store = 512
+max_organisms_per_tile = 65536
+
+[chemistry]
+diffusion_rate = 8192       # 1/8, the maximum
+decomposition_rate = 3277   # about 0.05; at most 65536
+```
+
 ## Documents
 
 | Doc | What it covers |
