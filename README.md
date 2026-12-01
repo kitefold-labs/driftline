@@ -14,7 +14,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > neutral-drift baseline. Driftline measures how far life rises above it.
 
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
-> fixed-point types and the counter-based PRNG exist; the simulation kernel does
+> fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
+> storage and the `SpatialGrid` exist; the rest of the simulation kernel does
 > not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
@@ -106,6 +107,29 @@ max_organisms_per_tile = 65536
 diffusion_rate = 8192       # 1/8, the maximum
 decomposition_rate = 3277   # about 0.05; at most 65536
 ```
+
+## Organism storage and the spatial grid
+
+`Organisms` holds one tile's organisms as parallel arrays that are always in
+ascending `EntityId` order. `commit(dead, births)` is the only way rows come and
+go: it removes the rows at the `dead` indices, then merges `births` (newborns or
+arriving migrants, already ascending by id) into place. It panics on unsorted
+input or a duplicate id.
+
+`SpatialGrid` indexes those organisms by cell. `rebuild` is a counting sort, linear
+in the number of organisms plus cells, and `neighbours(x, y)` walks the 3x3 cells
+around a point in row-major order. Because the arrays are in id order, each cell's
+organisms come out in id order too. The patch edge is closed. Results are indices
+into `Organisms`, valid until the next `commit`; querying a grid that was not
+rebuilt after a `commit` panics.
+
+- **Cell size:** the Micro grid uses 8-unit cells on the 128-unit patch (16x16).
+  The design document does not fix this; it bounds sensing radius, so it is a
+  tuning choice. `SpatialGrid::new(side, cell_shift, capacity)` takes power-of-two
+  cells up to 2^15 units wide, with the whole grid at most 32768 units across.
+- **Capacity:** both types reserve their memory when built and never grow, so a
+  tick allocates nothing. Going past the capacity panics, as does a position that
+  is negative or beyond the patch.
 
 ## Documents
 
