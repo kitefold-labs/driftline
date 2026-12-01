@@ -46,14 +46,16 @@ fn chacha8_block(input: &[u32; 16]) -> [u32; 16] {
     s
 }
 
-/// Every key field goes in its own 256-bit key word(s); the block counter and nonce are 0.
-/// Distinct keys therefore give distinct inputs, and ChaCha8 is a permutation of its input
-/// state, so distinct keys cannot give the same block.
+/// Every key field goes in its own key word(s), and the block counter goes in ChaCha's
+/// counter word; the nonce is 0. Distinct (key, counter) pairs therefore give distinct
+/// inputs. That alone does not make distinct outputs: the rounds are a permutation, but
+/// the final feed-forward addition of the input is not. Two inputs giving the same 512-bit
+/// block is cryptographically negligible, not impossible.
 #[derive(Debug, Clone, Copy)]
 pub struct ChaCha8;
 
 impl BlockFn for ChaCha8 {
-    fn block(key: &Key) -> Block {
+    fn block_at(key: &Key, counter: u32) -> Block {
         let (seed_lo, seed_hi) = halves(key.world_seed);
         let (tick_lo, tick_hi) = halves(key.tick);
         let (id_lo, id_hi) = halves(key.id);
@@ -71,7 +73,7 @@ impl BlockFn for ChaCha8 {
             id_hi,
             u32::from(key.domain as u8),
             key.salt,
-            0,
+            counter,
             0,
             0,
             0,

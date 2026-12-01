@@ -2,7 +2,8 @@
 //! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
-//! The generator is a local integer-only splitmix64, not the production PRNG.
+//! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
+//! production generators in `driftline_core::rng`.
 
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
 use driftline_core::{Fx, Table, Wide, activation};
@@ -123,6 +124,15 @@ fn fold_rng(h: &mut Fnv) {
             h.word(u64::from(d.below(3 << 30)));
             h.word(u64::from(d.chance(1, 3)));
             h.word(d.next_u64());
+            // Run past the first block so continuation blocks are covered too.
+            for _ in 0..12 {
+                h.word(u64::from(d.below(3 << 30)));
+            }
+            h.word(d.used());
+            let mut m = Draws::new::<Mix64>(&key);
+            for _ in 0..20 {
+                h.word(u64::from(m.next_u32()));
+            }
         }
     }
 }

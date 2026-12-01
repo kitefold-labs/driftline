@@ -130,23 +130,83 @@ fn next_u64_is_low_word_first() {
     assert_eq!(d.remaining(), 13);
 }
 
+/// Rejection sampling takes a random number of words, so a full block must roll over to
+/// the next block of the same key's stream rather than panic.
 #[test]
-#[should_panic(expected = "random block exhausted")]
-fn reading_past_the_block_panics() {
-    let mut d = Draws::new::<ChaCha8>(&Key::world(SEED, 0, 0));
-    for _ in 0..17 {
-        d.next_u32();
-    }
+fn reading_past_the_block_continues_the_stream() {
+    for_both_gens(|block_at, name| {
+        let key = Key::world(SEED, 0, 0);
+        let mut expected: Vec<u32> = block_at(&key, 0).to_vec();
+        expected.extend(block_at(&key, 1));
+        expected.extend(block_at(&key, 2));
+        assert_ne!(expected[..16], expected[16..32], "{name}");
+        assert_ne!(expected[16..32], expected[32..], "{name}");
+        let mut d = match name {
+            "ChaCha8" => Draws::new::<ChaCha8>(&key),
+            _ => Draws::new::<Mix64>(&key),
+        };
+        let got: Vec<u32> = (0..48).map(|_| d.next_u32()).collect();
+        assert_eq!(got, expected, "{name}");
+        assert_eq!(d.used(), 48, "{name}");
+    });
 }
 
 #[test]
-#[should_panic(expected = "random block exhausted")]
-fn next_u64_with_one_word_left_panics() {
-    let mut d = Draws::new::<ChaCha8>(&Key::world(SEED, 0, 0));
+fn next_u64_straddles_a_block_boundary() {
+    let key = Key::world(SEED, 0, 0);
+    let mut d = Draws::new::<ChaCha8>(&key);
     for _ in 0..15 {
         d.next_u32();
     }
-    d.next_u64();
+    let expected = u64::from(ChaCha8::block_at(&key, 0)[15])
+        | (u64::from(ChaCha8::block_at(&key, 1)[0]) << 32);
+    assert_eq!(d.next_u64(), expected);
+    assert_eq!(d.remaining(), 15);
+}
+
+/// Block 0 of `block_at` is `block`, so the goldens above pin both.
+#[test]
+fn block_is_block_at_zero() {
+    let key = Key::entity(SEED, 42, 7, 1);
+    assert_eq!(ChaCha8::block(&key), ChaCha8::block_at(&key, 0));
+    assert_eq!(Mix64::block(&key), Mix64::block_at(&key, 0));
+}
+
+/// Many full-budget organism-ticks with retry-prone ranges: none may panic, and each must
+/// match a replay of itself.
+#[test]
+fn full_budget_draws_never_exhaust() {
+    let mut rolled_over = 0;
+    for id in 0..20_000 {
+        let key = Key::entity(SEED, 1, id, 0);
+        let run = || {
+            let mut d = Draws::new::<ChaCha8>(&key);
+            let values: Vec<u32> = (0..16).map(|_| d.below(3 << 30)).collect();
+            (values, d.used())
+        };
+        let (values, used) = run();
+        assert_eq!((values, used), run(), "id {id}");
+        if used > 16 {
+            rolled_over += 1;
+        }
+    }
+    // Each below(3 * 2^30) retries with probability 1/4, so most of these roll over.
+    assert!(rolled_over > 19_000, "{rolled_over}");
+}
+
+fn for_both_gens(check: impl Fn(fn(&Key, u32) -> [u32; 16], &str)) {
+    check(ChaCha8::block_at, "ChaCha8");
+    check(Mix64::block_at, "Mix64");
+}
+
+/// Distinct block counters of one key give distinct blocks.
+#[test]
+fn block_counters_do_not_collide() {
+    for_both_gens(|block_at, name| {
+        let key = Key::entity(SEED, 3, 9, 0);
+        let blocks: BTreeSet<[u32; 16]> = (0..1_000).map(|c| block_at(&key, c)).collect();
+        assert_eq!(blocks.len(), 1_000, "{name}");
+    });
 }
 
 /// Chi-square statistic times 1000 for `samples` draws of `below(n)`, one block per sample

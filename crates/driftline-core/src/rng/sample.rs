@@ -5,10 +5,11 @@ use super::Draws;
 
 impl Draws {
     /// Uniform in `[0, n)`, with no modulo bias (Lemire's multiply-and-reject). Takes one
-    /// word, plus a rare retry with probability under `n / 2^32`. `n == 1` takes none.
+    /// word, plus a retry with probability under `n / 2^32` each time. `n == 1` takes none.
+    /// Retries can carry the draw into the key's next block.
     ///
     /// # Panics
-    /// If `n` is 0, or the block runs out.
+    /// If `n` is 0.
     pub fn below(&mut self, n: u32) -> u32 {
         assert!(n > 0, "empty range");
         if n == 1 {
@@ -28,11 +29,12 @@ impl Draws {
     }
 
     /// True with probability exactly `numerator / denominator`. Takes the words of one
-    /// [`below`](Self::below) call, even for 0 or 1, so a draw's cost does not depend on
-    /// its outcome.
+    /// [`below(denominator)`](Self::below) call, even when `numerator` is 0 or equal to
+    /// `denominator`, so the word count never depends on the numerator. It still depends
+    /// on the words drawn, through `below`'s rare retries.
     ///
     /// # Panics
-    /// If `denominator` is 0 or below `numerator`, or the block runs out.
+    /// If `denominator` is 0 or below `numerator`.
     pub fn chance(&mut self, numerator: u32, denominator: u32) -> bool {
         assert!(numerator <= denominator, "probability above 1");
         self.below(denominator) < numerator
@@ -58,6 +60,27 @@ mod tests {
         // 7 * n = 21 * 2^30: high half 5, low half 2^30, which is not below the threshold.
         assert_eq!(d.below(n), 5);
         assert_eq!(d.remaining(), 14);
+    }
+
+    /// A retry with no words left in the block carries into the key's next block.
+    #[test]
+    fn below_retry_rolls_into_the_next_block() {
+        use crate::rng::{BlockFn, ChaCha8, Key};
+        let n = 3 << 30;
+        let mut d = draws(&[1 << 31; 16]);
+        for _ in 0..15 {
+            d.next_u32();
+        }
+        // Word 15 is 2^31: low product 2^61 mod 2^32 = 0, rejected; the next word comes
+        // from block 1 of the fallback key.
+        let next = ChaCha8::block_at(&Key::world(0, 0, 0), 1)[0];
+        let expected = u32::try_from((u64::from(next) * u64::from(n)) >> 32).expect("below n");
+        assert!(
+            u64::from(next) * u64::from(n) % (1 << 32) >= 1 << 30,
+            "pick another word"
+        );
+        assert_eq!(d.below(n), expected);
+        assert_eq!(d.used(), 17);
     }
 
     #[test]
