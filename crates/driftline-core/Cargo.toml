@@ -18,3 +18,8 @@ workspace = true
 [[example]]
 name = "checksum"
 crate-type = ["cdylib"]
+
+# Cost of one organism-tick of draws, per generator (design doc section 11, decision 2).
+[[bench]]
+name = "rng"
+harness = false

@@ -6,7 +6,7 @@ mod harness;
 
 /// Update only for an intended change to arithmetic semantics. `ci/check-wasm-checksum.mjs`
 /// reads this constant from here, so nothing in `ci/` needs changing with it.
-pub const EXPECTED_CHECKSUM: u64 = 1_662_947_923_654_524_206;
+pub const EXPECTED_CHECKSUM: u64 = 9_139_985_205_002_022_174;
 
 #[test]
 fn checksum_matches_committed_value() {

@@ -530,9 +530,22 @@ In `driftline-bevy`, `PlanetState` (local sandboxes) or the interpolated snapsho
 | # | Question | Default taken in this draft | Alternative |
 | :--- | :--- | :--- | :--- |
 | 1 | How is oxygen accounted for? | Audited pool tied one-to-one to carbon transfers (§4.2). | A fourth exact ledger, which also requires tracking oxygen in water, rock and biomass. |
-| 2 | Which PRNG? | ChaCha8, one block per organism per tick. | A cheaper counter-based generator if Phase 1 profiling shows the cost matters. |
+| 2 | Which PRNG? | **Closed: ChaCha8, one block per organism per tick.** See the measurements below. | Switch `rng::DefaultGen` to `Mix64` if profiling of the whole kernel shows the PRNG above 10% of tick time. |
 | 3 | Is `develop()` expressive enough? | Closed-form composition from expression conditions, validated against clusters. | A richer developmental model, decided after Phase 4 shows what clusters evolve. |
 | 4 | Tile count for the first canonical world? | 162. | 252–642 as core budget allows. |
 | 5 | Is 32-bit range sufficient for every quantity? | Yes, with rules validation. | Widen specific fields to `Wide` if Phase 1 finds a quantity that needs it. |
 | 6 | Are `buffa` and `connectrpc` mature enough for the single endpoint? | Yes, as in v1.5. | Evaluate at the start of Phase 2; the schemas do not depend on the choice. |
 | 7 | Should unrelated cells be able to bond? | Off by default. | On, to allow aggregative multicellularity as a second route. |
+
+### Decision 2: PRNG measurements
+
+Both generators are hand-written in `driftline-core::rng` and share one block interface, so the choice is a one-line type alias. A block is 16 `u32` words. ChaCha8 puts each key field in its own input word, so distinct keys cannot give the same block. `Mix64` (a SplitMix64 finalizer chained over the key fields) is a bijection in each field alone, but two keys that differ in several fields can collide with probability about 2^-64.
+
+`cargo bench -p driftline-core --bench rng`: best of 5 runs of 2,000,000 organism-ticks (5,000 organisms, 400 ticks), release profile, rustc 1.100.1, AMD Ryzen 9 9950X3D (one thread, about 5.7 GHz max). One organism-tick builds the key, generates the block and takes four draws (`below(8)`, two `chance`, one `next_u64`). Three consecutive runs agreed within 1%.
+
+| Generator | Block only | One organism-tick | Share of the 200 ns budget |
+| :--- | :--- | :--- | :--- |
+| ChaCha8 | 22.8 ns | 25.5 ns | 13% |
+| Mix64 | 9.3 ns | 12.5 ns | 6% |
+
+The budget is the §10 headless target: 1,000 Fast Ticks/s with 5,000 organisms is 200 ns per organism-tick for everything. Switching to `Mix64` would save about 13 ns, or 6% of the budget, at the cost of the structural no-collision guarantee. The kernel does not exist yet, so the share of real tick time is not measured; the 10% switch condition above is a threshold chosen here, to be checked once Phase 1 has a profile. Switching changes every random output, so it must happen before any state is stored.

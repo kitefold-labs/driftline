@@ -1,9 +1,10 @@
 //! Cross-platform determinism harness, shared by the native test and the wasm32
-//! build. It runs every `Fx`/`Wide` operation on pseudo-random operands and folds
+//! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
 //! The generator is a local integer-only splitmix64, not the production PRNG.
 
+use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
 use driftline_core::{Fx, Table, Wide, activation};
 
 /// Number of operand pairs folded into the checksum.
@@ -94,5 +95,34 @@ pub fn checksum() -> u64 {
         h.opt(Fx::checked_from_int(b >> 14).map(|v| i64::from(v.to_raw())));
         h.opt(Wide::checked_from_int(i64::from(a) << 18).map(Wide::to_raw));
     }
+    fold_rng(&mut h);
     h.0
+}
+
+/// Number of keys folded per generator.
+const RNG_KEYS: u64 = 2_000;
+
+/// Folds both block functions and the sampling routines over keys from all three domains,
+/// with ids and ticks above 32 bits so the high key words are exercised.
+fn fold_rng(h: &mut Fnv) {
+    for i in 0..RNG_KEYS {
+        let seed = 0x0123_4567_89AB_CDEF ^ (i << 40);
+        let tick = i.wrapping_mul(0x1_0000_0001);
+        let keys = [
+            Key::entity(seed, tick, i << 33 | i, u32::try_from(i).expect("small")),
+            Key::tile(seed, tick, u16::try_from(i % 65_536).expect("masked"), 3),
+            Key::world(seed, tick, 5),
+        ];
+        for key in keys {
+            for word in ChaCha8::block(&key).into_iter().chain(Mix64::block(&key)) {
+                h.word(u64::from(word));
+            }
+            let mut d = Draws::new::<ChaCha8>(&key);
+            h.word(u64::from(d.below(1)));
+            h.word(u64::from(d.below(7)));
+            h.word(u64::from(d.below(3 << 30)));
+            h.word(u64::from(d.chance(1, 3)));
+            h.word(d.next_u64());
+        }
+    }
 }

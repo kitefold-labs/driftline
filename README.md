@@ -13,8 +13,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > tide, where what the sea discards feeds new life. In evolution, it is the
 > neutral-drift baseline. Driftline measures how far life rises above it.
 
-> Status: **early Phase 1**. The Cargo workspace, lint gates, CI and the `Fx`/`Wide`
-> fixed-point types exist; the simulation kernel does not yet. The design is in
+> Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
+> fixed-point types and the counter-based PRNG exist; the simulation kernel does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)

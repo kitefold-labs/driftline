@@ -6,6 +6,7 @@
 pub mod activation;
 pub mod fx;
 pub mod index;
+pub mod rng;
 pub mod rules;
 pub mod table;
 pub mod wide;
