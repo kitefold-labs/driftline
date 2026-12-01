@@ -40,6 +40,8 @@ pub struct Organism {
 #[derive(Debug)]
 pub struct Organisms {
     capacity: u32,
+    /// Commits so far. A `SpatialGrid` records it at `rebuild` to detect stale queries.
+    generation: u64,
     id: Vec<u64>,
     genotype: Vec<u32>,
     birth_tick: Vec<u64>,
@@ -59,6 +61,7 @@ impl Organisms {
         let cap = idx(capacity);
         Self {
             capacity,
+            generation: 0,
             id: Vec::with_capacity(cap),
             genotype: Vec::with_capacity(cap),
             birth_tick: Vec::with_capacity(cap),
@@ -86,6 +89,13 @@ impl Organisms {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.id.is_empty()
+    }
+
+    /// How many times `commit` has run. Any commit can move rows, so a `SpatialGrid`
+    /// built at an earlier generation no longer matches these arrays.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Ids in storage order, strictly ascending.
@@ -179,9 +189,8 @@ impl Organisms {
     /// # Panics
     /// If `dead` is not strictly ascending or names an index past the end, if `births` is not
     /// strictly ascending by id, if the result would exceed the capacity, or if a birth's id
-    /// equals a surviving organism's. The first four are checked before anything changes. A
-    /// duplicate id is found during the merge; like any panic in core it is a bug, not a
-    /// state to recover from, and the storage must not be used afterwards.
+    /// equals a surviving organism's. Every check runs before anything changes, so a panic
+    /// leaves the storage as it was.
     pub fn commit(&mut self, dead: &[u32], births: &[Organism]) {
         let len = self.len();
         assert!(
@@ -205,6 +214,21 @@ impl Organisms {
             .expect("organism capacity exceeded");
         let new_len = live + birth_count;
 
+        // Read-only merge scan of survivors against births: one linear pass, only when
+        // there are births, so a duplicate id is caught before any row moves.
+        if !births.is_empty() {
+            let mut births = births.iter().map(|b| b.id).peekable();
+            let mut dead = dead.iter().peekable();
+            for index in 0..len {
+                if dead.next_if_eq(&&index).is_some() {
+                    continue;
+                }
+                let id = self.id[idx(index)];
+                while births.next_if(|b| *b < id).is_some() {}
+                assert!(births.peek() != Some(&id), "duplicate organism id");
+            }
+        }
+
         // Stable compaction: each survivor slides down over the dead rows before it.
         if let Some(first) = dead.first() {
             let mut to = *first;
@@ -227,12 +251,9 @@ impl Organisms {
                 to -= 1;
                 self.move_row(from, to);
             }
-            assert!(
-                from == 0 || self.id[idx(from - 1)] != birth.id,
-                "duplicate organism id"
-            );
             to -= 1;
             self.set_row(to, birth);
         }
+        self.generation += 1;
     }
 }

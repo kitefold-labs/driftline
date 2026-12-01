@@ -120,12 +120,13 @@ input or a duplicate id.
 in the number of organisms plus cells, and `neighbours(x, y)` walks the 3x3 cells
 around a point in row-major order. Because the arrays are in id order, each cell's
 organisms come out in id order too. The patch edge is closed. Results are indices
-into `Organisms`, valid until the next `commit`.
+into `Organisms`, valid until the next `commit`; querying a grid that was not
+rebuilt after a `commit` panics.
 
 - **Cell size:** the Micro grid uses 8-unit cells on the 128-unit patch (16x16).
   The design document does not fix this; it bounds sensing radius, so it is a
-  tuning choice. `SpatialGrid::new(side, cell_shift, capacity)` takes any
-  power-of-two cell size.
+  tuning choice. `SpatialGrid::new(side, cell_shift, capacity)` takes power-of-two
+  cells up to 2^15 units wide, with the whole grid at most 32768 units across.
 - **Capacity:** both types reserve their memory when built and never grow, so a
   tick allocates nothing. Going past the capacity panics, as does a position that
   is negative or beyond the patch.

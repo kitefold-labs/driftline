@@ -44,8 +44,8 @@ fn placed(capacity: u32, positions: &[(i32, i32)]) -> Organisms {
     o
 }
 
-fn query(grid: &SpatialGrid, x_raw: i32, y_raw: i32) -> Vec<u32> {
-    grid.neighbours(Fx::from_raw(x_raw), Fx::from_raw(y_raw))
+fn query(grid: &SpatialGrid, o: &Organisms, x_raw: i32, y_raw: i32) -> Vec<u32> {
+    grid.neighbours(o, Fx::from_raw(x_raw), Fx::from_raw(y_raw))
         .collect()
 }
 
@@ -83,7 +83,7 @@ fn check_against_brute_force(side: u32, cell_shift: u32, count: u32, seed: u64) 
     let points = (0..200).map(|_| (rng.below(extent_raw), rng.below(extent_raw)));
     for (x, y) in positions.iter().copied().chain(points) {
         assert_eq!(
-            query(&grid, x, y),
+            query(&grid, &o, x, y),
             brute_force(&o, side_i, cell_units, x, y),
             "query at raw ({x}, {y})"
         );
@@ -96,9 +96,9 @@ fn micro_grid_matches_brute_force() {
     let mut grid = SpatialGrid::micro(4);
     grid.rebuild(&o);
     // 8-unit cells: 7.99 is still the first cell's neighbourhood, 16.0 is out of it.
-    assert_eq!(query(&grid, 8 * UNIT - 1, 15 * UNIT), [0]);
-    assert_eq!(query(&grid, 16 * UNIT, 0), [0_u32; 0]);
-    assert_eq!(query(&grid, 127 * UNIT, 112 * UNIT), [1]);
+    assert_eq!(query(&grid, &o, 8 * UNIT - 1, 15 * UNIT), [0]);
+    assert_eq!(query(&grid, &o, 16 * UNIT, 0), [0_u32; 0]);
+    assert_eq!(query(&grid, &o, 127 * UNIT, 112 * UNIT), [1]);
     check_against_brute_force(16, 3, 700, 0x0D21_F71E_5EED_0201);
 }
 
@@ -114,11 +114,11 @@ fn sparse_and_dense_grids_match_brute_force() {
 
 #[test]
 fn empty_storage_gives_empty_queries() {
+    let o = Organisms::with_capacity(8);
     let mut grid = SpatialGrid::micro(8);
-    // Before the first rebuild and after one with no organisms.
-    assert_eq!(query(&grid, 0, 0), [0_u32; 0]);
-    grid.rebuild(&Organisms::with_capacity(8));
-    assert_eq!(query(&grid, 64 * UNIT, 64 * UNIT), [0_u32; 0]);
+    grid.rebuild(&o);
+    assert_eq!(query(&grid, &o, 0, 0), [0_u32; 0]);
+    assert_eq!(query(&grid, &o, 64 * UNIT, 64 * UNIT), [0_u32; 0]);
 }
 
 #[test]
@@ -129,13 +129,19 @@ fn corners_and_edges_are_clipped_not_wrapped() {
     let mut grid = SpatialGrid::new(4, 0, 16);
     grid.rebuild(&o);
     // Corners see 4 cells, edges 6, the interior 9, all in row-major order.
-    assert_eq!(query(&grid, 0, 0), [0, 1, 4, 5]);
-    assert_eq!(query(&grid, 3 * UNIT, 0), [2, 3, 6, 7]);
-    assert_eq!(query(&grid, 0, 3 * UNIT), [8, 9, 12, 13]);
-    assert_eq!(query(&grid, 4 * UNIT - 1, 4 * UNIT - 1), [10, 11, 14, 15]);
-    assert_eq!(query(&grid, UNIT, 0), [0, 1, 2, 4, 5, 6]);
-    assert_eq!(query(&grid, 0, 2 * UNIT), [4, 5, 8, 9, 12, 13]);
-    assert_eq!(query(&grid, 2 * UNIT, UNIT), [1, 2, 3, 5, 6, 7, 9, 10, 11]);
+    assert_eq!(query(&grid, &o, 0, 0), [0, 1, 4, 5]);
+    assert_eq!(query(&grid, &o, 3 * UNIT, 0), [2, 3, 6, 7]);
+    assert_eq!(query(&grid, &o, 0, 3 * UNIT), [8, 9, 12, 13]);
+    assert_eq!(
+        query(&grid, &o, 4 * UNIT - 1, 4 * UNIT - 1),
+        [10, 11, 14, 15]
+    );
+    assert_eq!(query(&grid, &o, UNIT, 0), [0, 1, 2, 4, 5, 6]);
+    assert_eq!(query(&grid, &o, 0, 2 * UNIT), [4, 5, 8, 9, 12, 13]);
+    assert_eq!(
+        query(&grid, &o, 2 * UNIT, UNIT),
+        [1, 2, 3, 5, 6, 7, 9, 10, 11]
+    );
 }
 
 #[test]
@@ -147,7 +153,7 @@ fn many_organisms_in_one_cell_come_out_in_id_order() {
     let o = placed(128, &positions);
     let mut grid = SpatialGrid::micro(128);
     grid.rebuild(&o);
-    let found = query(&grid, 8 * UNIT, 8 * UNIT);
+    let found = query(&grid, &o, 8 * UNIT, 8 * UNIT);
     assert_eq!(found, (0..100).collect::<Vec<u32>>());
     let ids: Vec<u64> = found.iter().map(|i| o.ids()[idx(*i)]).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]));
@@ -166,14 +172,14 @@ fn rebuild_after_commit_follows_the_new_indices() {
     );
     let mut grid = SpatialGrid::micro(8);
     grid.rebuild(&o);
-    assert_eq!(query(&grid, 0, 0), [0, 1]);
-    assert_eq!(query(&grid, 100 * UNIT, 0), [2]);
+    assert_eq!(query(&grid, &o, 0, 0), [0, 1]);
+    assert_eq!(query(&grid, &o, 100 * UNIT, 0), [2]);
     // Id 10 dies; id 5 is born beside id 30 and id 25 beside id 20.
     o.commit(&[0], &[at(5, 101 * UNIT, UNIT), at(25, 3 * UNIT, UNIT)]);
     grid.rebuild(&o);
     assert_eq!(o.ids(), [5, 20, 25, 30]);
-    assert_eq!(query(&grid, 0, 0), [1, 2]);
-    assert_eq!(query(&grid, 100 * UNIT, 0), [0, 3]);
+    assert_eq!(query(&grid, &o, 0, 0), [1, 2]);
+    assert_eq!(query(&grid, &o, 100 * UNIT, 0), [0, 3]);
 }
 
 #[test]
@@ -191,7 +197,41 @@ fn a_position_at_the_extent_panics_in_rebuild() {
 #[test]
 #[should_panic(expected = "position is outside the grid")]
 fn a_query_outside_the_grid_panics() {
-    let _ = SpatialGrid::micro(4).neighbours(Fx::from_raw(0), Fx::from_raw(128 * UNIT));
+    let o = Organisms::with_capacity(4);
+    let mut grid = SpatialGrid::micro(4);
+    grid.rebuild(&o);
+    let _ = grid.neighbours(&o, Fx::from_raw(0), Fx::from_raw(128 * UNIT));
+}
+
+#[test]
+#[should_panic(expected = "grid is stale")]
+fn a_query_before_the_first_rebuild_panics() {
+    let o = Organisms::with_capacity(4);
+    let _ = SpatialGrid::micro(4).neighbours(&o, Fx::from_raw(0), Fx::from_raw(0));
+}
+
+#[test]
+#[should_panic(expected = "grid is stale")]
+fn a_query_after_a_commit_without_a_rebuild_panics() {
+    let mut o = placed(4, &[(0, 0), (UNIT, UNIT)]);
+    let mut grid = SpatialGrid::micro(4);
+    grid.rebuild(&o);
+    o.commit(&[0], &[]);
+    let _ = grid.neighbours(&o, Fx::from_raw(0), Fx::from_raw(0));
+}
+
+#[test]
+#[should_panic(expected = "grid extent must be within 1 to 32768 units")]
+fn a_grid_with_no_cells_panics() {
+    let _ = SpatialGrid::new(0, 3, 4);
+}
+
+/// `cell_shift <= 15` keeps `FRAC_BITS + cell_shift` below 32 in the cell lookup, even
+/// for a one-cell grid whose extent would otherwise be in range.
+#[test]
+#[should_panic(expected = "grid extent must be within 1 to 32768 units")]
+fn a_cell_shift_above_fifteen_panics() {
+    let _ = SpatialGrid::new(1, 16, 4);
 }
 
 #[test]

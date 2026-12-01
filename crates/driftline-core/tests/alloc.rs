@@ -64,7 +64,9 @@ fn tick(w: &mut World, t: u64) {
         } else {
             w.next_id + j
         };
-        let spread = i32::try_from((id * 2_654_435_761) % (128 << 16)).expect("below 2^23");
+        // Wrapping: a plain multiply is within a factor of 1.6 of u64::MAX at these ids.
+        let spread =
+            i32::try_from(id.wrapping_mul(2_654_435_761) % (128 << 16)).expect("below 2^23");
         w.births.push(Organism {
             id,
             x: Fx::from_raw(spread),
@@ -77,7 +79,11 @@ fn tick(w: &mut World, t: u64) {
     w.grid.rebuild(&w.organisms);
     for i in 0..w.organisms.len() {
         let (x, y) = (w.organisms.xs()[idx(i)], w.organisms.ys()[idx(i)]);
-        w.seen += w.grid.neighbours(x, y).map(u64::from).sum::<u64>();
+        w.seen += w
+            .grid
+            .neighbours(&w.organisms, x, y)
+            .map(u64::from)
+            .sum::<u64>();
     }
 }
 

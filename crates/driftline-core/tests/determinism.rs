@@ -25,6 +25,10 @@ fn grid_queries_match_committed_value() {
 
 /// Tiles share no state, so which thread builds a tile, and how many run at once, cannot
 /// change its query results.
+///
+/// Each `grid_tile` builds its own state, so this holds by construction: it is a tripwire
+/// for global mutable state, not evidence of cross-platform identity. That comes from
+/// `EXPECTED_CHECKSUM`, which CI checks on `x86_64`, ARM64 and wasm32.
 #[test]
 fn grid_queries_do_not_depend_on_thread_count() {
     let serial: Vec<u64> = (0..harness::GRID_TILES).map(harness::grid_tile).collect();

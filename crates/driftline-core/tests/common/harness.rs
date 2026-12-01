@@ -212,7 +212,7 @@ pub(crate) fn grid_tile(tile: u64) -> u64 {
             let o = organisms.get(i);
             h.word(o.id);
             h.word(o.birth_tick);
-            for neighbour in grid.neighbours(o.x, o.y) {
+            for neighbour in grid.neighbours(&organisms, o.x, o.y) {
                 h.word(organisms.ids()[idx(neighbour)]);
             }
         }

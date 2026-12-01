@@ -177,6 +177,26 @@ fn a_birth_with_a_living_organisms_id_is_rejected() {
     storage(8, &[1, 2, 3]).commit(&[], &orgs(&[2]));
 }
 
+/// The duplicate is found by a read-only scan, so a rejected commit changes nothing, even
+/// when deaths and earlier births would have moved rows first. A dead organism's id may
+/// be reused: only survivors count as duplicates.
+#[test]
+fn a_rejected_commit_leaves_the_storage_unchanged() {
+    let mut o = storage(8, &[1, 4, 6, 9]);
+    let before: Vec<Organism> = (0..o.len()).map(|i| o.get(i)).collect();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        o.commit(&[0, 2], &orgs(&[2, 3, 9]));
+    }));
+    assert!(result.is_err());
+    let after: Vec<Organism> = (0..o.len()).map(|i| o.get(i)).collect();
+    assert_eq!(after, before);
+    assert_eq!(o.generation(), 1);
+
+    o.commit(&[2], &orgs(&[6]));
+    assert_eq!(o.ids(), [1, 4, 6, 9]);
+    assert_eq!(o.generation(), 2);
+}
+
 #[test]
 #[should_panic(expected = "dead indices must be strictly ascending")]
 fn unsorted_dead_indices_are_rejected() {

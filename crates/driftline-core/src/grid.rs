@@ -24,7 +24,11 @@ pub struct SpatialGrid {
     side: u32,
     /// log2 of the cell width in whole units.
     cell_shift: u32,
+    /// Most organisms `rebuild` accepts. Separate from the `Organisms` capacity: the caller
+    /// sizes both, and `rebuild` panics if the organisms outnumber this.
     capacity: u32,
+    /// `Organisms::generation` at the last `rebuild`; `None` before the first.
+    built_for: Option<u64>,
     /// `side * side + 1` offsets into `entries`: cell `c` is `cell_start[c]..cell_start[c + 1]`.
     cell_start: Vec<u32>,
     /// Organism indices, grouped by cell in row-major cell order.
@@ -38,7 +42,8 @@ impl SpatialGrid {
     /// organisms. Positions run from 0 up to, but not including, `side << cell_shift`.
     ///
     /// # Panics
-    /// If `side` is 0 or the extent is past 32768 units, the largest an `Fx` can address.
+    /// If `side` is 0, if `cell_shift` is above 15, or if the extent is past 32768 units,
+    /// the largest an `Fx` can address.
     #[must_use]
     pub fn new(side: u32, cell_shift: u32, capacity: u32) -> Self {
         assert!(
@@ -49,6 +54,7 @@ impl SpatialGrid {
             side,
             cell_shift,
             capacity,
+            built_for: None,
             cell_start: vec![0; idx(side * side + 1)],
             entries: Vec::with_capacity(idx(capacity)),
             cell_of: Vec::with_capacity(idx(capacity)),
@@ -76,7 +82,8 @@ impl SpatialGrid {
     }
 
     /// Re-indexes `organisms`. Indices handed out by `neighbours` refer to the arrays as
-    /// they are now, so rebuild again after any `Organisms::commit`.
+    /// they are now; after any `Organisms::commit`, `neighbours` panics until the grid is
+    /// rebuilt.
     ///
     /// # Panics
     /// If there are more organisms than the capacity, or a position is negative or not
@@ -110,17 +117,32 @@ impl SpatialGrid {
         // Each cursor now sits at the next cell's start; shift them back up by one cell.
         self.cell_start.copy_within(..idx(cells), 1);
         self.cell_start[0] = 0;
+        self.built_for = Some(organisms.generation());
     }
 
-    /// Indices of the organisms in the 3x3 cells around `(x, y)`, as of the last `rebuild`.
+    /// Indices into `organisms` of those in the 3x3 cells around `(x, y)`.
     ///
     /// Cells come in row-major order and each cell's organisms in ascending `EntityId`
     /// order. The patch edge is closed: cells past it are skipped, not wrapped. An organism
     /// querying its own position finds itself among the results.
     ///
+    /// `organisms` must be the storage the grid was last rebuilt from. The check compares
+    /// commit counts, so it catches a missed rebuild after `commit`; it cannot tell two
+    /// different `Organisms` apart.
+    ///
     /// # Panics
-    /// If `(x, y)` is negative or not below the extent.
-    pub fn neighbours(&self, x: Fx, y: Fx) -> impl Iterator<Item = u32> + '_ {
+    /// If the grid has not been rebuilt since `organisms` last changed, or if `(x, y)` is
+    /// negative or not below the extent.
+    pub fn neighbours(
+        &self,
+        organisms: &Organisms,
+        x: Fx,
+        y: Fx,
+    ) -> impl Iterator<Item = u32> + '_ {
+        assert!(
+            self.built_for == Some(organisms.generation()),
+            "grid is stale: rebuild it after Organisms::commit"
+        );
         let (cx, cy) = self.cell_xy(x, y);
         let first = cx.saturating_sub(1);
         let last = (cx + 1).min(self.side - 1);
