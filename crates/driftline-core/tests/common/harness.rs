@@ -2,7 +2,8 @@
 //! build. It runs every `Fx`/`Wide` operation on pseudo-random operands, plus the PRNG, and folds
 //! the results into one checksum, which must be identical on every platform.
 //!
-//! `fold_micro` folds a `MicroPatch` run, and `grid_tile` an `Organisms` and `SpatialGrid` run.
+//! `fold_micro` folds a `MicroPatch` run, `grid_tile` an `Organisms` and `SpatialGrid` run,
+//! and `fold_controller` a sense-phase run.
 //!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
@@ -13,27 +14,17 @@
 use driftline_core::index::idx;
 use driftline_core::micro::{Element, Pool, SIDE};
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
-use driftline_core::{Fx, MicroPatch, Organism, Organisms, SpatialGrid, Table, Wide, activation};
+use driftline_core::{
+    Actions, Condition, ControllerState, Fx, Gene, Genome, GenotypeTable, HomologyId, MicroPatch,
+    Organism, Organisms, SpatialGrid, Table, Wide, activation, sense_and_decide,
+};
 
 /// Number of operand pairs folded into the checksum.
 pub(crate) const ROUNDS: u32 = 20_000;
 
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// Low 32 bits as a signed value.
-    fn next_i32(&mut self) -> i32 {
-        i32::from_le_bytes(self.next().to_le_bytes()[..4].try_into().expect("4 bytes"))
-    }
-}
+#[path = "splitmix.rs"]
+mod splitmix;
+use splitmix::SplitMix64;
 
 /// FNV-1a over 64-bit words.
 struct Fnv(u64);
@@ -105,6 +96,7 @@ pub(crate) fn checksum() -> u64 {
     }
     fold_rng(&mut h);
     fold_micro(&mut h);
+    fold_controller(&mut h);
     for tile in 0..GRID_TILES {
         h.word(grid_tile(tile));
     }
@@ -218,4 +210,83 @@ pub(crate) fn grid_tile(tile: u64) -> u64 {
         }
     }
     h.0
+}
+
+/// Organisms in the `fold_controller` run.
+const SENSE_COUNT: u32 = 400;
+
+/// Folds a sense-phase run: every node and action of every organism, over a few ticks in
+/// which the organisms drift by their own thrust. Genomes are random bytes, so some genes
+/// are dropped at compile, and the organisms are crowded enough to sense each other.
+fn fold_controller(h: &mut Fnv) {
+    let mut rng = SplitMix64(0x0D21_F71E_5EED_0004);
+    let mut patch = MicroPatch::new();
+    for element in Element::ALL {
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let v = Fx::from_raw(rng.next_i32() & 0x0003_FFFF);
+                patch
+                    .set(Pool::Inorganic, element, x, y, v)
+                    .expect("in bounds");
+            }
+        }
+    }
+    let mut genotypes = GenotypeTable::new();
+    for _ in 0..4 {
+        let genes = (0..48)
+            .map(|id| {
+                let [a, b, c, d, e, ..] = rng.next().to_le_bytes();
+                let value = i16::from_le_bytes([c, d]);
+                if e < 64 {
+                    Gene::node_bias(HomologyId(id), Condition::Always, a % 72, value)
+                } else {
+                    Gene::connection(HomologyId(id), Condition::Always, a % 72, b % 72, value)
+                }
+            })
+            .collect();
+        genotypes.intern(Genome::new(genes).expect("distinct ids"));
+    }
+    let mut rows: Vec<Organism> = (0..SENSE_COUNT)
+        .map(|i| Organism {
+            id: u64::from(i),
+            genotype: i % 4,
+            // 22 bits: a position in 0..64 units, a quarter of the patch.
+            x: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
+            y: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
+            energy: Fx::from_raw(rng.next_i32() & 0x03FF_FFFF),
+            c: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+            n: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+            p: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+            ..Organism::default()
+        })
+        .collect();
+    let all: Vec<u32> = (0..SENSE_COUNT).collect();
+    let mut organisms = Organisms::with_capacity(SENSE_COUNT);
+    organisms.commit(&[], &rows);
+    let mut grid = SpatialGrid::micro(SENSE_COUNT);
+    let mut state = ControllerState::with_capacity(SENSE_COUNT);
+    let mut actions = Actions::with_capacity(SENSE_COUNT);
+    for _ in 0..4 {
+        grid.rebuild(&organisms);
+        sense_and_decide(
+            &organisms,
+            &patch,
+            &grid,
+            &genotypes,
+            &mut state,
+            &mut actions,
+        );
+        for (i, row) in (0..SENSE_COUNT).zip(&mut rows) {
+            for node in state.nodes(i) {
+                h.opt(Some(i64::from(node.to_raw())));
+            }
+            h.word(u64::from(actions.ingest()[idx(i)]));
+            h.word(u64::from(actions.divide()[idx(i)]));
+            // Up to one unit along x per tick; positions start below 64, so they stay on
+            // the patch.
+            row.x += actions.thrust()[idx(i)].abs();
+            row.y += actions.turn()[idx(i)].abs();
+        }
+        organisms.commit(&all, &rows);
+    }
 }
