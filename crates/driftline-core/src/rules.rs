@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-use crate::micro::MAX_DIFFUSION_RATE;
+use crate::micro::{CELLS, MAX_DIFFUSION_RATE};
 use crate::{Fx, Wide};
 
 /// A validated rules file. Build one with `str::parse`.
@@ -35,7 +35,8 @@ pub struct Limits {
     pub max_organisms_per_tile: i64,
 }
 
-/// Rates for the Micro chemical fields, as raw `Fx` values (`fraction * 65536`).
+/// Rates for the Micro chemical fields, as raw `Fx` values (`fraction * 65536`), and the
+/// energy density of organic carbon.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chemistry {
@@ -43,6 +44,8 @@ pub struct Chemistry {
     pub diffusion_rate: i64,
     /// Fraction of detritus converted to inorganic per tick, 0 to 65536 (1).
     pub decomposition_rate: i64,
+    /// Energy held by one unit of organic carbon (design doc section 4.2), in whole units.
+    pub e_c: i64,
 }
 
 /// Why a rules file was rejected.
@@ -100,7 +103,25 @@ impl FromStr for Rules {
         let rules: Rules = toml::from_str(s).map_err(RulesError::Parse)?;
         rules.limits.validate()?;
         rules.chemistry.validate()?;
+        rules.validate_carbon_energy()?;
         Ok(rules)
+    }
+}
+
+impl Rules {
+    /// The energy budget holds `e_c` times a tile's organic carbon in one `Wide`. Organic
+    /// carbon is at most every organism's full store plus every cell's full detritus pool.
+    fn validate_carbon_energy(&self) -> Result<(), RulesError> {
+        Wide::checked_from_int(self.limits.max_store)
+            .and_then(|store| store.checked_mul_int(self.limits.max_organisms_per_tile))
+            .and_then(|biomass| biomass.checked_add(Fx::MAX.widen().mul_int(i64::from(CELLS))))
+            .and_then(|carbon| carbon.checked_mul_int(self.chemistry.e_c))
+            .map(|_| ())
+            .ok_or(RulesError::ProductOverflow {
+                a: "chemistry.e_c",
+                b: "the organic carbon a tile can hold",
+                max: Wide::MAX.to_int(),
+            })
     }
 }
 
@@ -135,7 +156,8 @@ impl Chemistry {
             "chemistry.decomposition_rate",
             self.decomposition_rate,
             i64::from(Fx::ONE.to_raw()),
-        )
+        )?;
+        in_range("chemistry.e_c", self.e_c, Wide::MAX.to_int())
     }
 }
 

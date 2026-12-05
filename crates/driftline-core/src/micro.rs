@@ -36,7 +36,7 @@ impl Element {
     /// Every element, in field order.
     pub const ALL: [Self; 3] = [Self::Carbon, Self::Nitrogen, Self::Phosphorus];
 
-    fn ordinal(self) -> u32 {
+    pub(crate) fn ordinal(self) -> u32 {
         match self {
             Self::Carbon => 0,
             Self::Nitrogen => 1,
@@ -150,6 +150,14 @@ impl MicroPatch {
     pub fn set(&mut self, pool: Pool, element: Element, x: u32, y: u32, value: Fx) -> Option<()> {
         assert!(value >= Fx::ZERO, "pools are never negative");
         (x < SIDE && y < SIDE).then(|| self.field_mut(pool, element)[idx(y * SIDE + x)] = value)
+    }
+
+    /// One pool of one element over the whole patch.
+    #[must_use]
+    pub fn pool_total(&self, pool: Pool, element: Element) -> Wide {
+        self.field(pool, element)
+            .iter()
+            .fold(Wide::ZERO, |sum, v| sum + v.widen())
     }
 
     /// Inorganic plus detritus of one element over the whole patch.

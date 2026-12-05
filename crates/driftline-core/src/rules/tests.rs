@@ -22,7 +22,7 @@ fn only_parse_errors_have_a_source() {
 }
 
 const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n\
-     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\n";
+     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n";
 
 #[test]
 fn valid_file_loads() {
@@ -39,7 +39,8 @@ fn valid_file_loads() {
         rules.chemistry,
         Chemistry {
             diffusion_rate: 8192,
-            decomposition_rate: 3277
+            decomposition_rate: 3277,
+            e_c: 4
         }
     );
 }
@@ -189,5 +190,62 @@ fn product_overflow_is_rejected_and_named() {
         err.to_string()
             .contains("limits.max_store x limits.max_organisms_per_tile overflows"),
         "{err}"
+    );
+}
+
+#[test]
+fn negative_carbon_energy_density_is_rejected_and_named() {
+    let text = VALID.replace("e_c = 4", "e_c = -1");
+    let err = text.parse::<Rules>().unwrap_err();
+    assert!(
+        err.to_string()
+            .starts_with("chemistry.e_c = -1 is out of range"),
+        "{err}"
+    );
+}
+
+#[test]
+fn carbon_energy_density_is_bounded_by_the_organic_carbon_a_tile_can_hold() {
+    // VALID holds at most 512 x 65536 biomass carbon plus almost 32768 x 16384 detritus
+    // carbon: just under 2^25 + 2^29 whole units. Wide holds just under 2^47, so
+    // e_c = 2^17 fits and 2^18 does not.
+    let fits = VALID.replace("e_c = 4", "e_c = 131072");
+    assert!(fits.parse::<Rules>().is_ok());
+    let text = VALID.replace("e_c = 4", "e_c = 262144");
+    let err = text.parse::<Rules>().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RulesError::ProductOverflow {
+                a: "chemistry.e_c",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string()
+            .starts_with("chemistry.e_c x the organic carbon a tile can hold overflows"),
+        "{err}"
+    );
+}
+
+#[test]
+fn carbon_energy_check_rejects_a_carbon_maximum_that_itself_overflows() {
+    // The biomass maximum alone is at the top of Wide, so adding detritus overflows.
+    let text = VALID
+        .replace("max_energy = 1024", "max_energy = 1")
+        .replace("max_store = 512", "max_store = 1")
+        .replace("= 65536", "= 140737488355327");
+    let err = text.parse::<Rules>().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RulesError::ProductOverflow {
+                a: "chemistry.e_c",
+                ..
+            }
+        ),
+        "{err:?}"
     );
 }
