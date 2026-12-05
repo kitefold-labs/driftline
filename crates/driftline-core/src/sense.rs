@@ -8,7 +8,7 @@
 //! Inputs are in the world frame: core has no sine or cosine yet, so gradient and
 //! neighbour offsets are along the patch's x and y axes, not relative to the heading.
 //! Every input is within -1..=1. Light, temperature, genetic similarity, signals and bond
-//! count are not sensed yet.
+//! count are not sensed yet: their reserved input nodes read 0.
 
 use crate::controller::{ControllerState, node};
 use crate::genotypes::{GenotypeId, GenotypeTable};
@@ -89,6 +89,7 @@ fn nearest(organisms: &Organisms, grid: &SpatialGrid, index: u32) -> Option<(i64
 ///   is no square root in core). Only organisms within one cell width are seen. With none
 ///   in range the offset is 0 and the distance 1.
 /// - **Contact:** 1 if that neighbour is within [`CONTACT_RADIUS`], else 0.
+/// - **Reserved inputs** (light, temperature, similarity, signal, bond count): 0.
 ///
 /// # Panics
 /// If `inputs` is shorter than [`crate::controller::INPUTS`], `index` is not below
@@ -137,6 +138,16 @@ pub fn sense(
     set(node::STORE_C, scaled(o.c, STORE_SHIFT));
     set(node::STORE_N, scaled(o.n, STORE_SHIFT));
     set(node::STORE_P, scaled(o.p, STORE_SHIFT));
+
+    for reserved in [
+        node::LIGHT,
+        node::TEMPERATURE,
+        node::NEIGHBOUR_SIMILARITY,
+        node::SIGNAL_IN,
+        node::BOND_COUNT,
+    ] {
+        set(reserved, Fx::ZERO);
+    }
 }
 
 /// The actions each organism chose this tick: one row per organism, parallel to

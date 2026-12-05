@@ -39,19 +39,25 @@ fn node_layout_is_pinned() {
         node::NEIGHBOUR_X,
         node::NEIGHBOUR_Y,
         node::NEIGHBOUR_DISTANCE,
+        node::LIGHT,
+        node::TEMPERATURE,
+        node::NEIGHBOUR_SIMILARITY,
+        node::SIGNAL_IN,
+        node::BOND_COUNT,
         node::THRUST,
         node::TURN,
         node::INGEST,
         node::DIVIDE,
+        node::BOND,
+        node::RELEASE_BOND,
+        node::PROPAGULE,
+        node::SIGNAL_OUT,
+        node::MATE,
         node::FIRST_HIDDEN,
     ];
-    assert_eq!(
-        ids,
-        [
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
-        ]
-    );
-    assert_eq!((INPUTS, MAX_NODES), (14, 64));
+    let expected: Vec<u8> = (0..=28).collect();
+    assert_eq!(ids[..], expected[..]);
+    assert_eq!((INPUTS, MAX_NODES), (19, 64));
 }
 
 #[test]
@@ -89,7 +95,7 @@ fn a_bias_gene_can_switch_a_default_action_off() {
 
 #[test]
 fn two_node_recurrent_graph_over_three_ticks() {
-    // a = 18, b = 19. a has bias 0.25 and reads -1 * b; b reads 2 * a.
+    // a = 28, b = 29. a has bias 0.25 and reads -1 * b; b reads 2 * a.
     let (a, b) = (node::FIRST_HIDDEN, node::FIRST_HIDDEN + 1);
     let controller = Controller::compile(&genome(vec![
         bias(1, a, 64),
@@ -120,6 +126,23 @@ fn inputs_are_clamped_and_reach_outputs_in_the_same_step() {
     assert_eq!(at(&nodes, node::ENERGY), 65_536, "clamped to 1");
     assert_eq!(at(&nodes, node::THRUST), 32_768);
     assert_eq!(at(&nodes, node::TURN), -100);
+}
+
+#[test]
+fn every_node_is_clamped_on_entry() {
+    // A caller may hand `step` any values; a hidden node far outside -1..=1 is read as 1,
+    // so even the largest weight cannot overflow.
+    let (a, b) = (node::FIRST_HIDDEN, node::FIRST_HIDDEN + 1);
+    let controller = Controller::compile(&genome(vec![
+        connection(1, a, b, i16::MAX),
+        connection(2, a, node::THRUST, -ONE),
+    ]));
+    let mut nodes = [Fx::ZERO; 64];
+    nodes[idx(u32::from(a))] = Fx::from_int(30_000);
+    controller.step(&mut nodes);
+    assert_eq!(at(&nodes, b), 65_536);
+    assert_eq!(at(&nodes, node::THRUST), -65_536);
+    assert_eq!(at(&nodes, a), 0, "a has no inputs, so it is replaced by 0");
 }
 
 #[test]
@@ -258,6 +281,31 @@ fn new_genotypes_are_compiled_on_sync() {
     let second = table.intern(genome(vec![bias(1, node::THRUST, ONE)]));
     state.sync(&o, &table);
     assert_eq!(at(state.step(0, second), node::THRUST), 65_536);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "genotype table it was not built from")]
+fn syncing_with_another_table_panics_in_debug() {
+    let table = counting_table();
+    let mut other = GenotypeTable::new();
+    other.intern(genome(vec![bias(1, node::THRUST, ONE)]));
+    let o = organisms(1);
+    let mut state = ControllerState::with_capacity(1);
+    state.sync(&o, &table);
+    state.sync(&o, &other);
+}
+
+#[test]
+fn syncing_with_the_same_table_after_it_grew_is_fine() {
+    let mut table = counting_table();
+    let o = organisms(1);
+    let mut state = ControllerState::with_capacity(1);
+    state.sync(&o, &GenotypeTable::new());
+    state.sync(&o, &table);
+    table.intern(genome(vec![bias(1, node::THRUST, ONE)]));
+    state.sync(&o, &table);
+    state.sync(&o, &table);
 }
 
 #[test]

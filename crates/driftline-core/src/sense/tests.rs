@@ -6,22 +6,9 @@ use crate::organisms::Organism;
 /// Raw units per whole unit.
 const UNIT: i32 = 65_536;
 
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A raw position in `0..bound`.
-    fn below(&mut self, bound: i32) -> i32 {
-        i32::try_from(self.next() % u64::try_from(bound).unwrap()).unwrap()
-    }
-}
+#[path = "../../tests/common/splitmix.rs"]
+mod splitmix;
+use splitmix::SplitMix64;
 
 /// One organism per raw `(x, y)`, with ids 0, 1, 2, ..., and a grid built over them.
 fn world(grid: SpatialGrid, positions: &[(i32, i32)]) -> (Organisms, SpatialGrid) {
@@ -46,8 +33,8 @@ fn micro(positions: &[(i32, i32)]) -> (Organisms, SpatialGrid) {
 }
 
 /// The inputs of the organism at `index`, as raw values in node order.
-fn inputs(o: &Organisms, patch: &MicroPatch, grid: &SpatialGrid, index: u32) -> [i32; 14] {
-    let mut out = [Fx::MAX; 14];
+fn inputs(o: &Organisms, patch: &MicroPatch, grid: &SpatialGrid, index: u32) -> [i32; 19] {
+    let mut out = [Fx::MAX; 19];
     sense(o, patch, grid, index, &mut out);
     out.map(Fx::to_raw)
 }
@@ -285,7 +272,7 @@ fn nearest_neighbour_matches_a_brute_force_scan() {
         for index in 0..o.len() {
             let got = inputs(&o, &patch, &grid, index);
             let want = brute_force(&o, 1 << shift, index);
-            assert_eq!(got[11..], want, "organism {index}, seed {seed:#x}");
+            assert_eq!(got[11..14], want, "organism {index}, seed {seed:#x}");
             seen += u32::from(want != [0, 0, UNIT]);
         }
         assert!(
@@ -308,9 +295,24 @@ fn every_input_is_within_one() {
         .map(|_| (rng.below(128 * UNIT), rng.below(128 * UNIT)))
         .collect();
     let (o, grid) = micro(&positions);
+    let reserved = [
+        node::LIGHT,
+        node::TEMPERATURE,
+        node::NEIGHBOUR_SIMILARITY,
+        node::SIGNAL_IN,
+        node::BOND_COUNT,
+    ];
     for index in 0..o.len() {
-        for value in inputs(&o, &patch, &grid, index) {
+        let all = inputs(&o, &patch, &grid, index);
+        for value in all {
             assert!((-UNIT..=UNIT).contains(&value), "organism {index}: {value}");
+        }
+        for node in reserved {
+            assert_eq!(
+                all[idx(u32::from(node))],
+                0,
+                "organism {index}: node {node}"
+            );
         }
     }
 }

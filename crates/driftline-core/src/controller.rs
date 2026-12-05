@@ -2,7 +2,9 @@
 //! most 64 nodes, evaluated one propagation step per tick (design doc section 4.3).
 //!
 //! Node ids are part of what a gene means, so the layout in [`node`] is frozen like the gene
-//! encoding; a golden test pins it. Inputs come first, then outputs, then hidden nodes.
+//! encoding; a golden test pins it. Inputs come first, then outputs, then hidden nodes. Every
+//! input and output in section 4.3 has its id now, including those nothing senses or acts on
+//! yet, so adding them later changes no id that a stored genome uses.
 //!
 //! Only genes with [`Condition::Always`] are expressed. The bonded, surface and interior
 //! conditions need clusters, which do not exist yet, so those genes are treated as not
@@ -18,16 +20,21 @@ use crate::{Fx, Wide, activation};
 /// Most nodes in a graph. A gene naming a node at or past this is dropped.
 pub const MAX_NODES: u8 = 64;
 /// Number of input nodes: ids `0..INPUTS`.
-pub const INPUTS: u8 = 14;
+pub const INPUTS: u8 = 19;
 /// Bias the `ingest` and `divide` outputs start with, before the genome's bias genes are
 /// added. It makes a genome with no neural genes ask to feed and divide every tick; whether
 /// it physically can (stores, energy, room) is for the phase that applies the actions.
 pub const DEFAULT_ACTION_BIAS: Fx = Fx::ONE;
 
-/// Nodes per organism in [`ControllerState`], as an index width.
-const ROW: u32 = 64;
+/// [`MAX_NODES`] as an index width: the nodes of one graph, and of one organism's row in
+/// [`ControllerState`]. Array lengths are `idx(ROW)`.
+const ROW: u32 = MAX_NODES as u32;
 
 /// Node ids. Frozen: changing one changes the behaviour of every stored genome.
+///
+/// The ids cover every input and output in design doc section 4.3. Those marked *reserved*
+/// are not wired up yet: a reserved input reads 0 and a reserved output is computed but not
+/// recorded as an action.
 pub mod node {
     /// Inorganic carbon gradient along x.
     pub const GRADIENT_C_X: u8 = 0;
@@ -57,16 +64,36 @@ pub mod node {
     pub const NEIGHBOUR_Y: u8 = 12;
     /// Distance to the nearest neighbour.
     pub const NEIGHBOUR_DISTANCE: u8 = 13;
+    /// Reserved input: light.
+    pub const LIGHT: u8 = 14;
+    /// Reserved input: temperature.
+    pub const TEMPERATURE: u8 = 15;
+    /// Reserved input: genetic similarity to the nearest neighbour.
+    pub const NEIGHBOUR_SIMILARITY: u8 = 16;
+    /// Reserved input: received signal.
+    pub const SIGNAL_IN: u8 = 17;
+    /// Reserved input: number of bonded neighbours.
+    pub const BOND_COUNT: u8 = 18;
     /// Output: thrust, -1 to 1.
-    pub const THRUST: u8 = 14;
+    pub const THRUST: u8 = 19;
     /// Output: turn, -1 to 1.
-    pub const TURN: u8 = 15;
-    /// Output: ingest when above 0.
-    pub const INGEST: u8 = 16;
+    pub const TURN: u8 = 20;
+    /// Output: ingest (or attack) when above 0.
+    pub const INGEST: u8 = 21;
     /// Output: divide when above 0.
-    pub const DIVIDE: u8 = 17;
+    pub const DIVIDE: u8 = 22;
+    /// Reserved output: bond.
+    pub const BOND: u8 = 23;
+    /// Reserved output: release a bond.
+    pub const RELEASE_BOND: u8 = 24;
+    /// Reserved output: release a propagule.
+    pub const PROPAGULE: u8 = 25;
+    /// Reserved output: emit a signal.
+    pub const SIGNAL_OUT: u8 = 26;
+    /// Reserved output: mate.
+    pub const MATE: u8 = 27;
     /// The first hidden node; hidden nodes run to `MAX_NODES - 1`.
-    pub const FIRST_HIDDEN: u8 = 18;
+    pub const FIRST_HIDDEN: u8 = 28;
 }
 
 /// A gene's raw 16-bit weight or bias, read as Q8.8: 256 is 1.0, so the range is about ±128.
@@ -85,7 +112,7 @@ struct Edge {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Controller {
     /// Summed bias of each node. `Wide`, so any number of bias genes on one node fits.
-    bias: [Wide; 64],
+    bias: [Wide; idx(ROW)],
     /// Expressed connections, in genome order.
     edges: Vec<Edge>,
 }
@@ -97,7 +124,7 @@ impl Controller {
     /// parallel connections.
     #[must_use]
     pub fn compile(genome: &Genome) -> Self {
-        let mut bias = [Wide::ZERO; 64];
+        let mut bias = [Wide::ZERO; idx(ROW)];
         bias[idx(u32::from(node::INGEST))] = DEFAULT_ACTION_BIAS.widen();
         bias[idx(u32::from(node::DIVIDE))] = DEFAULT_ACTION_BIAS.widen();
         let mut edges = Vec::new();
@@ -125,26 +152,27 @@ impl Controller {
 
     /// One propagation step: `next[t] = activation(bias[t] + sum of weight * prev[s])`.
     ///
-    /// On entry the input nodes (ids below [`INPUTS`]) must hold this tick's inputs; they are
-    /// clamped to -1..=1 here. Every other node is replaced, each computed from the values
-    /// the nodes held on entry, so a signal crosses one connection per tick.
+    /// On entry the input nodes (ids below [`INPUTS`]) must hold this tick's inputs. Every
+    /// node is clamped to -1..=1 first, which changes nothing for values a previous step
+    /// produced. Every non-input node is then replaced, each computed from the clamped
+    /// values, so a signal crosses one connection per tick.
     #[allow(
         clippy::missing_panics_doc,
-        reason = "cannot panic: weights are at most 128 and node values within 1"
+        reason = "cannot panic: weights are at most 128 and every node is clamped to 1 first"
     )]
-    pub fn step(&self, nodes: &mut [Fx; 64]) {
+    pub fn step(&self, nodes: &mut [Fx; idx(ROW)]) {
         let first = idx(u32::from(INPUTS));
-        for input in &mut nodes[..first] {
-            *input = activation(*input);
+        for node in nodes.iter_mut() {
+            *node = activation(*node);
         }
         // Summed in `Wide`: a node can have any number of incoming connections, so the sum
-        // is not bounded by the 64 nodes and could overflow `Fx`.
+        // is not bounded by the node count and could overflow `Fx`.
         let mut sums = self.bias;
         for edge in &self.edges {
             let term = edge
                 .weight
                 .checked_mul(nodes[idx(u32::from(edge.source))])
-                .expect("a weight of at most 128 times a value within 1 fits");
+                .expect("a weight of at most 128 times a clamped value fits");
             sums[idx(u32::from(edge.target))] += term.widen();
         }
         for (node, sum) in nodes.iter_mut().zip(sums).skip(first) {
@@ -153,15 +181,21 @@ impl Controller {
     }
 }
 
-/// Node values of every organism, in an array parallel to [`Organisms`]: row `i` is the 64
-/// nodes of the organism at index `i`. Also caches each genotype's compiled [`Controller`].
+/// Node values of every organism, in an array parallel to [`Organisms`]: row `i` is the
+/// [`MAX_NODES`] nodes of the organism at index `i`. Also caches each genotype's compiled
+/// [`Controller`].
 ///
 /// The node array is sized once. Compiling allocates, but only the first time a genotype is
 /// seen, so a tick with no new genotype allocates nothing.
+///
+/// A state is paired with one [`GenotypeTable`] for its whole life: the cache is indexed by
+/// `GenotypeId` and only grows by the genotypes appended since the last
+/// [`ControllerState::sync`]. Syncing with a different or restored table is a bug; debug
+/// builds catch it by checking the newest cached genotype's hash.
 #[derive(Debug)]
 pub struct ControllerState {
     capacity: u32,
-    /// `capacity * 64` node values.
+    /// `capacity * MAX_NODES` node values.
     nodes: Vec<Fx>,
     /// The organism id each row belongs to, as of the last `sync`.
     ids: Vec<u64>,
@@ -169,13 +203,16 @@ pub struct ControllerState {
     // shortcut: extinct genotypes keep their graph and every tile compiles its own copy,
     // share one cache per genotype table and drop extinct entries when the tick loop exists.
     controllers: Vec<Controller>,
+    /// Hash of the genome behind the newest entry of `controllers`, to catch a `sync` with a
+    /// table this state was not built from.
+    newest_hash: Option<[u8; 32]>,
 }
 
 impl ControllerState {
     /// State for up to `capacity` organisms, all nodes zero.
     ///
     /// # Panics
-    /// If `capacity * 64` does not fit in `u32`.
+    /// If `capacity * MAX_NODES` does not fit in `u32`.
     #[must_use]
     pub fn with_capacity(capacity: u32) -> Self {
         let len = capacity
@@ -186,6 +223,7 @@ impl ControllerState {
             nodes: vec![Fx::ZERO; idx(len)],
             ids: Vec::with_capacity(idx(capacity)),
             controllers: Vec::new(),
+            newest_hash: None,
         }
     }
 
@@ -193,8 +231,12 @@ impl ControllerState {
     /// by id when `Organisms::commit` moved it, rows of dead organisms are dropped, newborns
     /// start with every node at zero, and genotypes not seen before are compiled.
     ///
+    /// `genotypes` must be the table every earlier `sync` saw, possibly with genotypes
+    /// appended since (see [`ControllerState`]).
+    ///
     /// # Panics
-    /// If there are more organisms than the capacity.
+    /// If there are more organisms than the capacity. In debug builds, also if `genotypes`
+    /// no longer holds the newest genotype this state compiled.
     pub fn sync(&mut self, organisms: &Organisms, genotypes: &GenotypeTable) {
         if self.ids != organisms.ids() {
             assert!(
@@ -203,14 +245,24 @@ impl ControllerState {
             );
             self.realign(organisms.ids());
         }
+        debug_assert!(
+            self.newest_hash.is_none_or(|hash| {
+                let newest = self.controllers.len() - 1;
+                let newest = GenotypeId(u32::try_from(newest).expect("ids fit u32"));
+                genotypes.get(newest).is_some_and(|g| g.hash == hash)
+            }),
+            "controller state synced with a genotype table it was not built from"
+        );
         for (_, genotype) in genotypes.iter().skip(self.controllers.len()) {
             self.controllers.push(Controller::compile(&genotype.genome));
+            self.newest_hash = Some(genotype.hash);
         }
     }
 
     /// Moves each surviving row to its organism's new index. Both id lists are strictly
     /// ascending, so this is two linear passes, like `Organisms::commit`.
     fn realign(&mut self, new_ids: &[u64]) {
+        let row = idx(ROW);
         // Pass 1: slide the rows whose organism is still alive down over the dead ones.
         let mut kept = 0;
         let mut new = new_ids.iter().peekable();
@@ -219,7 +271,7 @@ impl ControllerState {
             while new.next_if(|n| **n < id).is_some() {}
             if new.peek() == Some(&&id) {
                 self.nodes
-                    .copy_within(from * 64..(from + 1) * 64, kept * 64);
+                    .copy_within(from * row..(from + 1) * row, kept * row);
                 self.ids[kept] = id;
                 kept += 1;
             }
@@ -231,9 +283,10 @@ impl ControllerState {
         for (to, id) in new_ids.iter().enumerate().rev() {
             if kept > 0 && self.ids[kept - 1] == *id {
                 kept -= 1;
-                self.nodes.copy_within(kept * 64..(kept + 1) * 64, to * 64);
+                self.nodes
+                    .copy_within(kept * row..(kept + 1) * row, to * row);
             } else {
-                self.nodes[to * 64..(to + 1) * 64].fill(Fx::ZERO);
+                self.nodes[to * row..(to + 1) * row].fill(Fx::ZERO);
             }
             self.ids[to] = *id;
         }
@@ -248,7 +301,7 @@ impl ControllerState {
         &mut self.nodes[idx(start)..idx(start + u32::from(INPUTS))]
     }
 
-    /// The 64 node values of the organism at `index`.
+    /// The [`MAX_NODES`] node values of the organism at `index`.
     ///
     /// # Panics
     /// If `index` is not below the capacity.
@@ -268,7 +321,7 @@ impl ControllerState {
             .controllers
             .get(idx(genotype.0))
             .expect("unknown genotype id: sync before stepping");
-        let nodes = &mut self.nodes.as_chunks_mut::<64>().0[idx(index)];
+        let nodes = &mut self.nodes.as_chunks_mut::<{ idx(ROW) }>().0[idx(index)];
         controller.step(nodes);
         nodes
     }

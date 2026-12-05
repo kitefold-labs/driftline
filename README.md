@@ -140,14 +140,19 @@ records the chosen actions in `Actions`. It only reads `Organisms`, `MicroPatch`
 does not exist yet.
 
 - **Graph:** `Controller::compile` turns a genome's connection and bias genes into a
-  graph of at most 64 nodes. Node ids 0 to 13 are inputs, 14 to 17 are the outputs
-  (thrust, turn, ingest, divide) and 18 to 63 are hidden. These ids are frozen, like
-  the gene encoding. Weights and biases are the gene's 16 bits read as Q8.8 (256 is
+  graph of at most 64 nodes. Node ids 0 to 18 are inputs, 19 to 27 are outputs and
+  28 to 63 are hidden. Every input and output in section 4.3 of the design doc has an
+  id, so the ids are frozen, like the gene encoding. Inputs 14 to 18 (light,
+  temperature, neighbour similarity, signal, bond count) are reserved and read 0;
+  outputs 23 to 27 (bond, release bond, propagule, signal, mate) are reserved and
+  computed but not recorded. Weights and biases are the gene's 16 bits read as Q8.8 (256 is
   1.0). A gene that names a node past 63, or targets an input, is dropped. Only
   genes with the `Always` condition are expressed until clusters exist.
 - **Propagation:** one step per tick, `next = clamp(bias + sum of weight * previous)`,
   so recurrent connections work. Node values live in `ControllerState`, an array
-  parallel to `Organisms` whose rows follow their organism through `commit`.
+  parallel to `Organisms` whose rows follow their organism through `commit`. A
+  `ControllerState` belongs to one genotype table: it compiles only the genotypes
+  appended since its last sync, and debug builds check that the table is the same.
 - **Defaults:** the ingest and divide outputs start with a bias of +1, so a genome
   with no neural genes asks to feed and divide every tick. Whether it physically can
   is decided when the actions are applied.

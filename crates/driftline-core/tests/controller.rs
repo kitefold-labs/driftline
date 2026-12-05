@@ -9,6 +9,10 @@ use driftline_core::{
     Organism, Organisms, SpatialGrid, sense_and_decide,
 };
 
+#[path = "common/splitmix.rs"]
+mod splitmix;
+use splitmix::SplitMix64;
+
 /// Raw units per whole unit.
 const UNIT: i32 = 65_536;
 /// 1.0 as a gene's raw Q8.8 weight.
@@ -161,24 +165,6 @@ fn a_hand_written_genome_climbs_a_nutrient_gradient() {
         assert_eq!(w.carbon_under(0), start, "slope {slope}");
         let loss = start - w.carbon_under(2);
         assert!(loss >= Fx::from_raw(6_550), "slope {slope}: loss {loss:?}");
-    }
-}
-
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A value in `0..bound`.
-    fn below(&mut self, bound: i32) -> i32 {
-        let bound = u64::try_from(bound).expect("bound is positive");
-        i32::try_from(self.next() % bound).expect("below an i32 bound")
     }
 }
 
