@@ -67,6 +67,13 @@ impl SpatialGrid {
         Self::new(micro::SIDE >> MICRO_CELL_SHIFT, MICRO_CELL_SHIFT, capacity)
     }
 
+    /// Width of one cell in whole units. Sensing reaches no further than this, which is
+    /// what makes the 3x3 `neighbours` query enough.
+    #[must_use]
+    pub fn cell_size(&self) -> u32 {
+        1 << self.cell_shift
+    }
+
     /// The cell column and row holding `(x, y)`. Panics rather than clamps, because a
     /// position off the patch is a bug upstream.
     fn cell_xy(&self, x: Fx, y: Fx) -> (u32, u32) {

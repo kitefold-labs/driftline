@@ -15,8 +15,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
-> storage and the `SpatialGrid` exist; the rest of the simulation kernel does
-> not yet. The design is in
+> storage, the `SpatialGrid`, genomes and the neural controller exist; the rest of the
+> simulation kernel does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)
@@ -130,6 +130,32 @@ rebuilt after a `commit` panics.
 - **Capacity:** both types reserve their memory when built and never grow, so a
   tick allocates nothing. Going past the capacity panics, as does a position that
   is negative or beyond the patch.
+
+## Sensing and the neural controller
+
+`sense_and_decide` is the sense phase of a tick. For each organism, in index order,
+it reads the inputs, runs one propagation step of the genome's controller and
+records the chosen actions in `Actions`. It only reads `Organisms`, `MicroPatch`,
+`SpatialGrid` and the genotype table; applying the actions is a later phase that
+does not exist yet.
+
+- **Graph:** `Controller::compile` turns a genome's connection and bias genes into a
+  graph of at most 64 nodes. Node ids 0 to 13 are inputs, 14 to 17 are the outputs
+  (thrust, turn, ingest, divide) and 18 to 63 are hidden. These ids are frozen, like
+  the gene encoding. Weights and biases are the gene's 16 bits read as Q8.8 (256 is
+  1.0). A gene that names a node past 63, or targets an input, is dropped. Only
+  genes with the `Always` condition are expressed until clusters exist.
+- **Propagation:** one step per tick, `next = clamp(bias + sum of weight * previous)`,
+  so recurrent connections work. Node values live in `ControllerState`, an array
+  parallel to `Organisms` whose rows follow their organism through `commit`.
+- **Defaults:** the ingest and divide outputs start with a bias of +1, so a genome
+  with no neural genes asks to feed and divide every tick. Whether it physically can
+  is decided when the actions are applied.
+- **Inputs:** the gradient of each inorganic field (x and y), own energy and C, N, P
+  stores, contact, and the offset and squared distance to the nearest neighbour. All
+  are within -1 to 1. Neighbours further than one grid cell are not seen. Offsets and
+  gradients are along the patch axes, not relative to the heading: core has no
+  integer sine table yet. The scaling constants are in `sense.rs`, not `rules.toml`.
 
 ## Documents
 
