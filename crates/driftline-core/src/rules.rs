@@ -8,7 +8,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
-use crate::micro::MAX_DIFFUSION_RATE;
+use crate::micro::{CELLS, MAX_DIFFUSION_RATE};
 use crate::{Fx, Wide};
 
 /// A validated rules file. Build one with `str::parse`.
@@ -35,7 +35,8 @@ pub struct Limits {
     pub max_organisms_per_tile: i64,
 }
 
-/// Rates for the Micro chemical fields, as raw `Fx` values (`fraction * 65536`).
+/// Rates for the Micro chemical fields, as raw `Fx` values (`fraction * 65536`), and the
+/// energy density of organic carbon.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chemistry {
@@ -43,6 +44,8 @@ pub struct Chemistry {
     pub diffusion_rate: i64,
     /// Fraction of detritus converted to inorganic per tick, 0 to 65536 (1).
     pub decomposition_rate: i64,
+    /// Energy held by one unit of organic carbon (design doc section 4.2), in whole units.
+    pub e_c: i64,
 }
 
 /// Why a rules file was rejected.
@@ -68,6 +71,12 @@ pub enum RulesError {
         /// The largest product allowed, in whole units.
         max: i64,
     },
+    /// The energy a tile can hold does not fit in `Wide`: its organisms' energy plus `e_c`
+    /// times its organic carbon, the left side of the energy equation.
+    EnergyOverflow {
+        /// The largest sum allowed, in whole units.
+        max: i64,
+    },
 }
 
 impl fmt::Display for RulesError {
@@ -80,6 +89,12 @@ impl fmt::Display for RulesError {
             Self::ProductOverflow { a, b, max } => {
                 write!(f, "{a} x {b} overflows: the product must be at most {max}")
             }
+            Self::EnergyOverflow { max } => write!(
+                f,
+                "the energy a tile can hold overflows: limits.max_energy x \
+                 limits.max_organisms_per_tile plus chemistry.e_c x the organic carbon a tile \
+                 can hold must be at most {max}"
+            ),
         }
     }
 }
@@ -100,7 +115,32 @@ impl FromStr for Rules {
         let rules: Rules = toml::from_str(s).map_err(RulesError::Parse)?;
         rules.limits.validate()?;
         rules.chemistry.validate()?;
+        rules.validate_carbon_energy()?;
         Ok(rules)
+    }
+}
+
+impl Rules {
+    /// The energy budget holds `e_c` times a tile's organic carbon in one `Wide`, and then
+    /// adds the organisms' energy to it. Organic carbon is at most every organism's full
+    /// store plus every cell's full detritus pool. Both the product and the sum must fit.
+    fn validate_carbon_energy(&self) -> Result<(), RulesError> {
+        let max = Wide::MAX.to_int();
+        let carbon_energy = Wide::checked_from_int(self.limits.max_store)
+            .and_then(|store| store.checked_mul_int(self.limits.max_organisms_per_tile))
+            .and_then(|biomass| biomass.checked_add(Fx::MAX.widen().mul_int(i64::from(CELLS))))
+            .and_then(|carbon| carbon.checked_mul_int(self.chemistry.e_c))
+            .ok_or(RulesError::ProductOverflow {
+                a: "chemistry.e_c",
+                b: "the organic carbon a tile can hold",
+                max,
+            })?;
+        // `Limits::validate` has already checked that this product fits.
+        Wide::from_int(self.limits.max_energy)
+            .mul_int(self.limits.max_organisms_per_tile)
+            .checked_add(carbon_energy)
+            .map(|_| ())
+            .ok_or(RulesError::EnergyOverflow { max })
     }
 }
 
@@ -135,7 +175,8 @@ impl Chemistry {
             "chemistry.decomposition_rate",
             self.decomposition_rate,
             i64::from(Fx::ONE.to_raw()),
-        )
+        )?;
+        in_range("chemistry.e_c", self.e_c, Wide::MAX.to_int())
     }
 }
 

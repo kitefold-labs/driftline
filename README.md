@@ -15,8 +15,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
-> storage, the `SpatialGrid`, genomes and the neural controller exist; the rest of the
-> simulation kernel does not yet. The design is in
+> storage, the `SpatialGrid`, genomes, the neural controller and the matter and energy
+> ledgers exist; the rest of the simulation kernel does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)
@@ -106,6 +106,7 @@ max_organisms_per_tile = 65536
 [chemistry]
 diffusion_rate = 8192       # 1/8, the maximum
 decomposition_rate = 3277   # about 0.05; at most 65536
+e_c = 4                     # energy per unit of organic carbon, in whole units
 ```
 
 ## Organism storage and the spatial grid
@@ -161,6 +162,40 @@ does not exist yet.
   are within -1 to 1. Neighbours further than one grid cell are not seen. Offsets and
   gradients are along the patch axes, not relative to the heading: core has no
   integer sine table yet. The scaling constants are in `sense.rs`, not `rules.toml`.
+
+## Matter ledgers and the energy budget
+
+`ledger.rs` audits every movement of carbon, nitrogen, phosphorus and energy (section 4.2
+of the design doc).
+
+- **Reservoirs:** `Reservoirs` is the book. It holds one amount per element for each term
+  of the matter equation: atmosphere, boundary layers, crust, grid, organisms, migration
+  buffers and exogenous. A new world starts with all its matter in the exogenous reservoir
+  (`Reservoirs::genesis`). Only the grid and the organisms have state behind them so far;
+  the other reservoirs exist in the book alone until the planet does.
+- **Transfers:** `Ledger::transfer` is the only code that moves matter between reservoirs.
+  It debits and credits one amount, records it as a `Flux`, and returns an error for a
+  negative amount or an overdraw instead of clamping. `inject` (exogenous matter into a
+  cell) and `death` (all of an organism's C, N and P to detritus in its cell, its energy
+  store to heat) go through it. Diffusion and decomposition stay inside the grid.
+- **Energy:** `capture` adds to `E_in` and `dissipate` adds to `E_heat`. Organic carbon
+  (biomass and detritus) holds `e_c` energy per unit, so oxidizing carbon into an
+  organism's energy store needs no entry, while decomposed detritus carbon must be booked
+  as heat. `e_c` is a whole number, because core has no `Wide` by `Fx` multiply. The
+  ledger stores the `e_c` it was created with (and encodes it), so `E_0` and every check
+  use the same value; a new `e_c` means a new ledger at an epoch start. Rules validation
+  bounds `max_energy x max_organisms_per_tile + e_c x` the organic carbon a tile can
+  hold, so the energy held cannot overflow. `E_in` and `E_heat` are lifetime sums that the
+  rules cannot bound: each panics once it passes about 2^47 units, which allows about
+  1.4 x 10^8 units a tick over 1,000,000 ticks.
+- **Check:** `Ledger::check` compares each element's reservoirs with the total fixed at
+  world creation, the grid and organisms reservoirs with the `MicroPatch` and `Organisms`
+  they describe, and both sides of the energy equation. All are exact, and large energy
+  sums are reported as drift rather than overflowing. `assert_conserved`
+  wraps it in a `debug_assert` for the end of a tick; the tests call `check` directly so
+  the release test run checks it too.
+- **State:** `Ledger` and `Reservoirs` have canonical encodings. The flux log holds the
+  current tick only; `begin_tick` clears it.
 
 ## Documents
 
