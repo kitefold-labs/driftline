@@ -181,10 +181,17 @@ of the design doc).
 - **Energy:** `capture` adds to `E_in` and `dissipate` adds to `E_heat`. Organic carbon
   (biomass and detritus) holds `e_c` energy per unit, so oxidizing carbon into an
   organism's energy store needs no entry, while decomposed detritus carbon must be booked
-  as heat. `e_c` is a whole number, because core has no `Wide` by `Fx` multiply.
+  as heat. `e_c` is a whole number, because core has no `Wide` by `Fx` multiply. The
+  ledger stores the `e_c` it was created with (and encodes it), so `E_0` and every check
+  use the same value; a new `e_c` means a new ledger at an epoch start. Rules validation
+  bounds `max_energy x max_organisms_per_tile + e_c x` the organic carbon a tile can
+  hold, so the energy held cannot overflow. `E_in` and `E_heat` are lifetime sums that the
+  rules cannot bound: each panics once it passes about 2^47 units, which allows about
+  1.4 x 10^8 units a tick over 1,000,000 ticks.
 - **Check:** `Ledger::check` compares each element's reservoirs with the total fixed at
   world creation, the grid and organisms reservoirs with the `MicroPatch` and `Organisms`
-  they describe, and both sides of the energy equation. All are exact. `assert_conserved`
+  they describe, and both sides of the energy equation. All are exact, and large energy
+  sums are reported as drift rather than overflowing. `assert_conserved`
   wraps it in a `debug_assert` for the end of a tick; the tests call `check` directly so
   the release test run checks it too.
 - **State:** `Ledger` and `Reservoirs` have canonical encodings. The flux log holds the

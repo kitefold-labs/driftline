@@ -9,8 +9,9 @@
 //! Encodings are little-endian and fixed-width, with no padding. `Reservoirs`: a `u32` value
 //! count, then every amount as an `i64` raw, reservoir by reservoir, each as C, N, P.
 //! `Ledger`: the tick as a `u64`; the C, N, P totals, `E_0`, `E_in` and `E_heat` as `i64`
-//! raws; a `u32` flux count; then per flux one byte each for the element, the source and the
-//! destination, and the amount as an `i64` raw.
+//! raws; `e_c` as an `i64` (whole units, not a raw); a `u32` flux count; then per flux one
+//! byte each for the element, the source and the destination, and the amount as an `i64`
+//! raw.
 
 use std::fmt;
 
@@ -111,14 +112,15 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// Which side of a conservation equation `Ledger::check` found out of balance.
+/// Which conservation equation `Ledger::check` found out of balance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drifted {
     /// The reservoirs of this element no longer sum to its world total.
     Total(Element),
     /// The book amount of this reservoir differs from the state it describes.
     Reservoir(Reservoir, Element),
-    /// The energy equation.
+    /// The energy equation. If `E_0 + E_in - E_heat` is beyond what `Wide` can hold, the
+    /// error reports it as `Wide::MAX` or `Wide::MIN`.
     Energy,
 }
 
@@ -246,16 +248,30 @@ pub struct Flux {
     pub amount: Wide,
 }
 
-/// The audit state of a world: its fixed matter totals, the energy running sums and the
-/// current tick's fluxes.
+/// The audit state of a world: its fixed matter totals, the energy running sums, the
+/// energy density of organic carbon and the current tick's fluxes.
+///
+/// `e_c` is fixed for the ledger's life (design doc section 4.2 fixes it for a world), so
+/// `E_0` and every `check` use the same value. A rules change to `chemistry.e_c` takes
+/// effect at an epoch start, with a new ledger built by `Ledger::new` from the state at
+/// that point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ledger {
     tick: u64,
     /// `X_total` for C, N, P, fixed at world creation.
     totals: [Wide; 3],
     e0: Wide,
+    // shortcut: `E_in` and `E_heat` are lifetime sums in one `Wide`, which holds just under
+    // 2^47 whole units; the rules cannot bound them, so the world panics once either passes
+    // that. Reaching the 1,000,000-tick conservation target needs a ledger to average under
+    // 2^47 / 10^6, about 1.4 * 10^8 units a tick, in each sum: about 2,100 units per
+    // organism a tick for one full 65,536-organism tile, and 162 times less if one ledger
+    // covers every tile. If that proves tight, rebase at each checkpoint or epoch start:
+    // fold `E_in - E_heat` into `E_0` and zero both.
     e_in: Wide,
     e_heat: Wide,
+    /// Energy per unit of organic carbon, in whole units: the `chemistry.e_c` rule.
+    e_c: i64,
     // shortcut: per-tick log only, no history; upgrade when telemetry needs the tape.
     fluxes: Vec<Flux>,
 }
@@ -263,10 +279,11 @@ pub struct Ledger {
 impl Ledger {
     /// The ledger of a new world at tick 0. It fixes each element's total at what
     /// `reservoirs` holds and `E_0` at the energy the world starts with, so the world
-    /// balances as created. `e_c` is the `chemistry.e_c` rule.
+    /// balances as created. `e_c` is the `chemistry.e_c` rule; the ledger keeps it, and every
+    /// later `check` uses it.
     ///
     /// # Panics
-    /// If a sum overflows `Wide`.
+    /// If `e_c` is negative or a sum overflows `Wide`.
     #[must_use]
     pub fn new(
         reservoirs: &Reservoirs,
@@ -274,6 +291,7 @@ impl Ledger {
         patch: &MicroPatch,
         e_c: i64,
     ) -> Self {
+        assert!(e_c >= 0, "e_c is never negative");
         let (stores, energy) = organism_sums(organisms);
         Self {
             tick: 0,
@@ -281,6 +299,7 @@ impl Ledger {
             e0: energy_held(stores[0], energy, patch, e_c),
             e_in: Wide::ZERO,
             e_heat: Wide::ZERO,
+            e_c,
             fluxes: Vec::new(),
         }
     }
@@ -307,6 +326,12 @@ impl Ledger {
     #[must_use]
     pub fn e_heat(&self) -> Wide {
         self.e_heat
+    }
+
+    /// Energy per unit of organic carbon, in whole units, fixed when the ledger was made.
+    #[must_use]
+    pub fn e_c(&self) -> i64 {
+        self.e_c
     }
 
     /// Moves `amount` of `element` from one reservoir to another and records the flux. This
@@ -350,6 +375,10 @@ impl Ledger {
     ///
     /// # Errors
     /// If `amount` is negative.
+    ///
+    /// # Panics
+    /// If `E_in` overflows `Wide`. It is a lifetime sum the rules cannot bound; see the
+    /// headroom note on [`Ledger`].
     pub fn capture(&mut self, amount: Wide) -> Result<(), TransferError> {
         if amount < Wide::ZERO {
             return Err(TransferError::Negative);
@@ -363,6 +392,10 @@ impl Ledger {
     ///
     /// # Errors
     /// If `amount` is negative.
+    ///
+    /// # Panics
+    /// If `E_heat` overflows `Wide`. It is a lifetime sum the rules cannot bound; see the
+    /// headroom note on [`Ledger`].
     pub fn dissipate(&mut self, amount: Wide) -> Result<(), TransferError> {
         if amount < Wide::ZERO {
             return Err(TransferError::Negative);
@@ -371,8 +404,9 @@ impl Ledger {
         Ok(())
     }
 
-    /// Moves `amount` of `element` from `from` into one pool of the patch cell `(x, y)`.
-    /// The new cell amount is worked out first, so a panic leaves everything unchanged.
+    /// Moves `amount` of `element` from `from` into one pool of the patch cell `(x, y)`,
+    /// which then holds `raised`: what [`raised`] worked out before anything moved, so that
+    /// a caller can make every check that can panic before its first deposit.
     fn deposit(
         &mut self,
         reservoirs: &mut Reservoirs,
@@ -380,12 +414,8 @@ impl Ledger {
         (pool, element): (Pool, Element),
         from: Reservoir,
         (x, y): (u32, u32),
-        amount: Fx,
+        (amount, raised): (Fx, Fx),
     ) -> Result<(), TransferError> {
-        let raised = patch
-            .get(pool, element, x, y)
-            .expect("the cell is on the patch")
-            + amount;
         self.transfer(reservoirs, element, from, Reservoir::Grid, amount.widen())?;
         patch
             .set(pool, element, x, y, raised)
@@ -410,7 +440,15 @@ impl Ledger {
         amount: Fx,
     ) -> Result<(), TransferError> {
         let to = (Pool::Inorganic, element);
-        self.deposit(reservoirs, patch, to, Reservoir::Exogenous, (x, y), amount)
+        let new = raised(patch, to, (x, y), amount);
+        self.deposit(
+            reservoirs,
+            patch,
+            to,
+            Reservoir::Exogenous,
+            (x, y),
+            (amount, new),
+        )
     }
 
     /// Books a death: all of the organism's C, N and P becomes detritus in its cell, and
@@ -422,7 +460,9 @@ impl Ledger {
     /// holds. Nothing changes.
     ///
     /// # Panics
-    /// If the organism is outside the patch or a detritus pool overflows `Fx`.
+    /// If the organism is outside the patch, a detritus pool overflows `Fx`, or `E_heat`
+    /// overflows `Wide`. All three are checked before anything moves, so a panic leaves
+    /// everything unchanged.
     pub fn death(
         &mut self,
         reservoirs: &mut Reservoirs,
@@ -430,7 +470,8 @@ impl Ledger {
         organism: &Organism,
     ) -> Result<(), TransferError> {
         let stores = [organism.c, organism.n, organism.p];
-        // Every transfer is checked before the first one runs, so a rejected death moves nothing.
+        // Everything that can fail or panic is checked before the first transfer runs, so a
+        // rejected death moves nothing and a panicking one leaves the world as it was.
         if organism.energy < Fx::ZERO || stores.iter().any(|s| *s < Fx::ZERO) {
             return Err(TransferError::Negative);
         }
@@ -443,30 +484,44 @@ impl Ledger {
         }
         let whole = |v: Fx| u32::try_from(v.to_int()).expect("the position is on the patch");
         let cell = (whole(organism.x), whole(organism.y));
-        for (element, store) in Element::ALL.into_iter().zip(stores) {
-            let to = (Pool::Detritus, element);
-            self.deposit(reservoirs, patch, to, Reservoir::Organisms, cell, store)?;
+        let pools = Element::ALL.map(|element| (Pool::Detritus, element));
+        let raised = pools.map(|pool| raised(patch, pool, cell, stores[idx(pool.1.ordinal())]));
+        let heat = self
+            .e_heat
+            .checked_add(organism.energy.widen())
+            .expect("E_heat overflow");
+        for ((to, store), new) in pools.into_iter().zip(stores).zip(raised) {
+            self.deposit(
+                reservoirs,
+                patch,
+                to,
+                Reservoir::Organisms,
+                cell,
+                (store, new),
+            )?;
         }
-        self.dissipate(organism.energy.widen())
+        self.e_heat = heat;
+        Ok(())
     }
 
     /// Checks the matter equation for C, N and P and the energy equation, exactly:
     ///
     /// - the reservoirs of each element sum to its world total;
     /// - the grid and organisms reservoirs equal what `patch` and `organisms` hold;
-    /// - `Organisms(energy) + e_c * (biomass C + detritus C) == E_0 + E_in - E_heat`.
+    /// - `Organisms(energy) + e_c * (biomass C + detritus C) == E_0 + E_in - E_heat`, with the
+    ///   ledger's own `e_c`.
     ///
     /// # Errors
     /// The first equation that does not balance, with both sides.
     ///
     /// # Panics
-    /// If a sum overflows `Wide`.
+    /// If a sum over the state overflows `Wide`, which validated rules rule out. The energy
+    /// running sums cannot make it panic.
     pub fn check(
         &self,
         reservoirs: &Reservoirs,
         organisms: &Organisms,
         patch: &MicroPatch,
-        e_c: i64,
     ) -> Result<(), DriftError> {
         let balance = |what, expected: Wide, found: Wide| {
             if expected == found {
@@ -490,11 +545,34 @@ impl Ledger {
                 balance(Drifted::Reservoir(reservoir, element), book, found)?;
             }
         }
-        balance(
-            Drifted::Energy,
-            self.e0 + self.e_in - self.e_heat,
-            energy_held(stores[0], energy, patch, e_c),
-        )
+        let found = energy_held(stores[0], energy, patch, self.e_c);
+        match self.energy_expected() {
+            Ok(expected) => balance(Drifted::Energy, expected, found),
+            Err(expected) => Err(DriftError {
+                what: Drifted::Energy,
+                expected,
+                found,
+            }),
+        }
+    }
+
+    /// `E_0 + E_in - E_heat`, or, if it is beyond what `Wide` can hold, `Err` with the
+    /// bound it passed. Unlike the left side, it is not bounded by the rules: `E_in` and
+    /// `E_heat` are lifetime sums that can each be near `Wide::MAX`.
+    ///
+    /// `E_0` is first combined with the running sum of the opposite sign, which cannot
+    /// overflow because `E_in` and `E_heat` are never negative. Only the last step can, and
+    /// only if the result itself does not fit.
+    fn energy_expected(&self) -> Result<Wide, Wide> {
+        if self.e0 < Wide::ZERO {
+            (self.e0 + self.e_in)
+                .checked_sub(self.e_heat)
+                .ok_or(Wide::MIN)
+        } else {
+            (self.e0 - self.e_heat)
+                .checked_add(self.e_in)
+                .ok_or(Wide::MAX)
+        }
     }
 
     /// The end-of-tick assertion: debug builds panic if `check` fails. Release builds skip
@@ -504,10 +582,9 @@ impl Ledger {
         reservoirs: &Reservoirs,
         organisms: &Organisms,
         patch: &MicroPatch,
-        e_c: i64,
     ) {
         debug_assert_eq!(
-            self.check(reservoirs, organisms, patch, e_c),
+            self.check(reservoirs, organisms, patch),
             Ok(()),
             "conservation violated at tick {}",
             self.tick
@@ -527,6 +604,7 @@ impl Ledger {
         {
             out.extend_from_slice(&amount.to_raw().to_le_bytes());
         }
+        out.extend_from_slice(&self.e_c.to_le_bytes());
         let count = u32::try_from(self.fluxes.len()).expect("flux count fits u32");
         out.extend_from_slice(&count.to_le_bytes());
         for flux in &self.fluxes {
@@ -545,10 +623,11 @@ impl Ledger {
     ///
     /// # Errors
     /// If the length is wrong, the flux count does not match the bytes that follow, a flux
-    /// names an unknown element or reservoir, or an amount is negative.
+    /// names an unknown element or reservoir, or an amount or `e_c` is negative.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let (tick, rest) = bytes.split_first_chunk::<8>().ok_or(DecodeError::Length)?;
         let (sums, rest) = rest.split_first_chunk::<48>().ok_or(DecodeError::Length)?;
+        let (e_c, rest) = rest.split_first_chunk::<8>().ok_or(DecodeError::Length)?;
         let (count, body) = rest.split_first_chunk::<4>().ok_or(DecodeError::Length)?;
         let (records, extra) = body.as_chunks::<11>();
         if !extra.is_empty() {
@@ -559,6 +638,7 @@ impl Ledger {
             return Err(DecodeError::Prefix);
         }
         let tick = u64::from_le_bytes(*tick);
+        let e_c = i64::from_le_bytes(*e_c);
         let mut amounts = [Wide::ZERO; 6];
         for (amount, raw) in amounts.iter_mut().zip(wides(sums)) {
             *amount = raw;
@@ -582,6 +662,7 @@ impl Ledger {
             .chain([&e0, &e_in, &e_heat])
             .chain(fluxes.iter().map(|flux| &flux.amount))
             .any(|amount| *amount < Wide::ZERO)
+            || e_c < 0
         {
             return Err(DecodeError::Negative);
         }
@@ -591,6 +672,7 @@ impl Ledger {
             e0,
             e_in,
             e_heat,
+            e_c,
             fluxes,
         })
     }
@@ -599,6 +681,22 @@ impl Ledger {
 /// The variant an encoded tag byte names.
 fn tagged<T>(all: &[T], tag: u8) -> Result<&T, DecodeError> {
     all.get(idx(u32::from(tag))).ok_or(DecodeError::Tag)
+}
+
+/// What one pool of the patch cell `(x, y)` holds after `amount` is added.
+///
+/// # Panics
+/// If the cell is outside the patch or the pool overflows `Fx`.
+fn raised(
+    patch: &MicroPatch,
+    (pool, element): (Pool, Element),
+    (x, y): (u32, u32),
+    amount: Fx,
+) -> Fx {
+    patch
+        .get(pool, element, x, y)
+        .expect("the cell is on the patch")
+        + amount
 }
 
 /// The C, N and P stores and the energy of every organism, summed.
@@ -616,7 +714,9 @@ fn organism_sums(organisms: &Organisms) -> ([Wide; 3], Wide) {
 }
 
 /// The left side of the energy equation: the organisms' energy plus `e_c` times the organic
-/// carbon, which is the organisms' carbon plus the detritus carbon.
+/// carbon, which is the organisms' carbon plus the detritus carbon. Rules validation bounds
+/// the whole sum (`Rules::validate_carbon_energy`), so with validated maxima it cannot
+/// overflow.
 fn energy_held(biomass_c: Wide, energy: Wide, patch: &MicroPatch, e_c: i64) -> Wide {
     energy + (biomass_c + patch.pool_total(Pool::Detritus, Element::Carbon)).mul_int(e_c)
 }

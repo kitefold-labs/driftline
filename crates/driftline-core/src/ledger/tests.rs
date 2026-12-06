@@ -34,7 +34,7 @@ impl World {
 
     fn check(&self) -> Result<(), DriftError> {
         self.ledger
-            .check(&self.reservoirs, &self.organisms, &self.patch, E_C)
+            .check(&self.reservoirs, &self.organisms, &self.patch)
     }
 
     fn transfer(
@@ -345,6 +345,144 @@ fn death_rejects_negative_stores_and_an_unbooked_organism_and_changes_nothing() 
     assert_eq!(world.patch, MicroPatch::new());
 }
 
+/// Runs `f`, which must panic, and returns its panic message.
+fn panic_message(f: impl FnOnce()) -> String {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_err();
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|m| (*m).to_owned()))
+        .unwrap()
+}
+
+#[test]
+fn a_death_that_would_overflow_detritus_panics_before_anything_moves() {
+    let mut world = World::new();
+    world.spawn(organism());
+    // Only the nitrogen pool is full: carbon, which comes first, would fit.
+    world.patch.set(Pool::Detritus, N, 3, 5, Fx::MAX).unwrap();
+    let before = (
+        world.reservoirs.clone(),
+        world.ledger.clone(),
+        world.patch.clone(),
+    );
+    let dying = world.organisms.get(0);
+    let message = panic_message(|| {
+        let _ = world
+            .ledger
+            .death(&mut world.reservoirs, &mut world.patch, &dying);
+    });
+    assert!(message.contains("overflow"), "{message}");
+    assert_eq!(
+        (world.reservoirs, world.ledger, world.patch),
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+fn a_death_that_would_overflow_e_heat_panics_before_anything_moves() {
+    let mut world = World::new();
+    world.spawn(organism());
+    world.ledger.dissipate(Wide::MAX).unwrap();
+    let before = (
+        world.reservoirs.clone(),
+        world.ledger.clone(),
+        world.patch.clone(),
+    );
+    let dying = world.organisms.get(0);
+    let message = panic_message(|| {
+        let _ = world
+            .ledger
+            .death(&mut world.reservoirs, &mut world.patch, &dying);
+    });
+    assert!(message.contains("E_heat overflow"), "{message}");
+    assert_eq!(
+        (world.reservoirs, world.ledger, world.patch),
+        before,
+        "nothing moved"
+    );
+}
+
+#[test]
+#[should_panic(expected = "overflow")]
+fn e_in_past_wide_panics() {
+    let mut world = World::new();
+    world.ledger.capture(Wide::MAX).unwrap();
+    let _ = world.ledger.capture(Wide::from_raw(1));
+}
+
+#[test]
+fn check_does_not_overflow_on_large_energy_sums() {
+    // A world that starts holding energy, so E_0 > 0, then captures and loses Wide::MAX:
+    // E_0 + E_in alone would not fit.
+    let mut world = World::new();
+    world.spawn(organism());
+    world.ledger = Ledger::new(&world.reservoirs, &world.organisms, &world.patch, E_C);
+    world.ledger.capture(Wide::MAX).unwrap();
+    world.ledger.dissipate(Wide::MAX).unwrap();
+    assert_eq!(world.check(), Ok(()));
+}
+
+#[test]
+fn an_energy_side_beyond_wide_is_reported_as_drift() {
+    let mut world = World::new();
+    world.spawn(organism());
+    world.ledger = Ledger::new(&world.reservoirs, &world.organisms, &world.patch, E_C);
+    let held = w(10 + 6 * E_C);
+    world.ledger.capture(Wide::MAX).unwrap();
+    assert_eq!(
+        world.check(),
+        Err(DriftError {
+            what: Drifted::Energy,
+            expected: Wide::MAX,
+            found: held
+        })
+    );
+
+    // A world that starts with negative energy, so E_0 < 0, then loses Wide::MAX.
+    // It holds no matter, so nothing needs booking.
+    let mut world = World::new();
+    world.organisms.commit(
+        &[],
+        &[Organism {
+            energy: Fx::from_int(-10),
+            ..Organism::default()
+        }],
+    );
+    world.ledger = Ledger::new(&world.reservoirs, &world.organisms, &world.patch, E_C);
+    assert_eq!(world.check(), Ok(()));
+    world.ledger.dissipate(Wide::MAX).unwrap();
+    assert_eq!(
+        world.check(),
+        Err(DriftError {
+            what: Drifted::Energy,
+            expected: Wide::MIN,
+            found: w(-10)
+        })
+    );
+    // Enough E_in brings it back into range: E_0 + E_in - E_heat = -10 + 20 - MAX.
+    world.ledger.capture(w(20)).unwrap();
+    assert_eq!(world.check().unwrap_err().expected, w(10) - Wide::MAX);
+}
+
+#[test]
+fn the_ledger_keeps_e_c() {
+    let world = World::new();
+    assert_eq!(world.ledger.e_c(), E_C);
+}
+
+#[test]
+#[should_panic(expected = "e_c is never negative")]
+fn a_negative_e_c_is_rejected() {
+    let _ = Ledger::new(
+        &Reservoirs::genesis([w(1), w(1), w(1)]),
+        &Organisms::with_capacity(0),
+        &MicroPatch::new(),
+        -1,
+    );
+}
+
 #[test]
 fn captured_energy_balances_only_once_something_holds_it() {
     let mut world = World::new();
@@ -501,9 +639,11 @@ fn check_catches_a_tampered_reservoir() {
 fn assert_conserved_passes_on_a_balanced_world() {
     let mut world = World::new();
     world.spawn(organism());
+    // `assert_conserved` compiles out in release builds; `check` keeps the test meaningful.
+    assert_eq!(world.check(), Ok(()));
     world
         .ledger
-        .assert_conserved(&world.reservoirs, &world.organisms, &world.patch, E_C);
+        .assert_conserved(&world.reservoirs, &world.organisms, &world.patch);
 }
 
 #[cfg(debug_assertions)]
@@ -518,7 +658,7 @@ fn assert_conserved_panics_on_drift_in_debug_builds() {
         .unwrap();
     world
         .ledger
-        .assert_conserved(&world.reservoirs, &world.organisms, &world.patch, E_C);
+        .assert_conserved(&world.reservoirs, &world.organisms, &world.patch);
 }
 
 /// A ledger at tick 7 holding one flux and both energy sums.
@@ -554,7 +694,7 @@ fn encoded(ledger: &Ledger) -> Vec<u8> {
 #[test]
 fn ledger_encoding_is_byte_exact() {
     #[rustfmt::skip]
-    let golden: [u8; 71] = [
+    let golden: [u8; 79] = [
         7, 0, 0, 0, 0, 0, 0, 0, // tick
         0, 0, 3, 0, 0, 0, 0, 0, // C total: 3 whole units
         0, 0, 2, 0, 0, 0, 0, 0, // N total
@@ -562,6 +702,7 @@ fn ledger_encoding_is_byte_exact() {
         0, 0, 0, 0, 0, 0, 0, 0, // E_0
         9, 0, 0, 0, 0, 0, 0, 0, // E_in
         4, 0, 0, 0, 0, 0, 0, 0, // E_heat
+        4, 0, 0, 0, 0, 0, 0, 0, // e_c: 4 whole units, not a raw
         1, 0, 0, 0, // flux count
         1, 6, 0, // nitrogen, from exogenous, to atmosphere
         5, 0, 0, 0, 0, 0, 0, 0, // amount
@@ -593,14 +734,14 @@ fn ledger_encoding_round_trips_with_and_without_fluxes() {
     assert_eq!(Ledger::decode(&encoded(&ledger)), Ok(ledger.clone()));
     ledger.begin_tick(8);
     let bytes = encoded(&ledger);
-    assert_eq!(bytes.len(), 60);
+    assert_eq!(bytes.len(), 68);
     assert_eq!(Ledger::decode(&bytes), Ok(ledger));
 }
 
 #[test]
 fn ledger_decode_rejects_truncated_and_over_long_input() {
     let bytes = encoded(&small().1);
-    for cut in [0, 55, 56, 59, bytes.len() - 1] {
+    for cut in [0, 55, 56, 63, 64, 67, bytes.len() - 1] {
         assert_eq!(
             Ledger::decode(&bytes[..cut]),
             Err(DecodeError::Length),
@@ -611,7 +752,7 @@ fn ledger_decode_rejects_truncated_and_over_long_input() {
     long.push(0);
     assert_eq!(Ledger::decode(&long), Err(DecodeError::Length));
     // A whole flux fewer or more than the count says.
-    assert_eq!(Ledger::decode(&bytes[..60]), Err(DecodeError::Prefix));
+    assert_eq!(Ledger::decode(&bytes[..68]), Err(DecodeError::Prefix));
     long.extend_from_slice(&[0; 10]);
     assert_eq!(Ledger::decode(&long), Err(DecodeError::Prefix));
 }
@@ -619,7 +760,7 @@ fn ledger_decode_rejects_truncated_and_over_long_input() {
 #[test]
 fn ledger_decode_rejects_a_forged_huge_count_without_allocating() {
     let mut bytes = encoded(&small().1);
-    bytes[56..60].copy_from_slice(&u32::MAX.to_le_bytes());
+    bytes[64..68].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(Ledger::decode(&bytes), Err(DecodeError::Prefix));
 }
 
@@ -627,13 +768,13 @@ fn ledger_decode_rejects_a_forged_huge_count_without_allocating() {
 fn ledger_decode_rejects_unknown_tags_and_negative_amounts() {
     let bytes = encoded(&small().1);
     // The element, source and destination bytes of the flux.
-    for (at, tag) in [(60, 3), (61, 7), (62, 255)] {
+    for (at, tag) in [(68, 3), (69, 7), (70, 255)] {
         let mut bad = bytes.clone();
         bad[at] = tag;
         assert_eq!(Ledger::decode(&bad), Err(DecodeError::Tag), "{at}");
     }
-    // The top byte of each total, of each energy sum and of the flux amount.
-    for at in [15, 23, 31, 39, 47, 55, 70] {
+    // The top byte of each total, of each energy sum, of e_c and of the flux amount.
+    for at in [15, 23, 31, 39, 47, 55, 63, 78] {
         let mut bad = bytes.clone();
         bad[at] = 0x80;
         assert_eq!(Ledger::decode(&bad), Err(DecodeError::Negative), "{at}");

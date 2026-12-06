@@ -184,12 +184,12 @@ impl World {
     fn assert_zero_drift(&self, tick: u64) {
         assert_eq!(
             self.ledger
-                .check(&self.reservoirs, &self.organisms, &self.patch, E_C),
+                .check(&self.reservoirs, &self.organisms, &self.patch),
             Ok(()),
             "tick {tick}"
         );
         self.ledger
-            .assert_conserved(&self.reservoirs, &self.organisms, &self.patch, E_C);
+            .assert_conserved(&self.reservoirs, &self.organisms, &self.patch);
         for element in Element::ALL {
             assert_eq!(self.reservoirs.total(element), Wide::from_int(START));
         }

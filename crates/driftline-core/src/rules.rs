@@ -71,6 +71,12 @@ pub enum RulesError {
         /// The largest product allowed, in whole units.
         max: i64,
     },
+    /// The energy a tile can hold does not fit in `Wide`: its organisms' energy plus `e_c`
+    /// times its organic carbon, the left side of the energy equation.
+    EnergyOverflow {
+        /// The largest sum allowed, in whole units.
+        max: i64,
+    },
 }
 
 impl fmt::Display for RulesError {
@@ -83,6 +89,12 @@ impl fmt::Display for RulesError {
             Self::ProductOverflow { a, b, max } => {
                 write!(f, "{a} x {b} overflows: the product must be at most {max}")
             }
+            Self::EnergyOverflow { max } => write!(
+                f,
+                "the energy a tile can hold overflows: limits.max_energy x \
+                 limits.max_organisms_per_tile plus chemistry.e_c x the organic carbon a tile \
+                 can hold must be at most {max}"
+            ),
         }
     }
 }
@@ -109,19 +121,26 @@ impl FromStr for Rules {
 }
 
 impl Rules {
-    /// The energy budget holds `e_c` times a tile's organic carbon in one `Wide`. Organic
-    /// carbon is at most every organism's full store plus every cell's full detritus pool.
+    /// The energy budget holds `e_c` times a tile's organic carbon in one `Wide`, and then
+    /// adds the organisms' energy to it. Organic carbon is at most every organism's full
+    /// store plus every cell's full detritus pool. Both the product and the sum must fit.
     fn validate_carbon_energy(&self) -> Result<(), RulesError> {
-        Wide::checked_from_int(self.limits.max_store)
+        let max = Wide::MAX.to_int();
+        let carbon_energy = Wide::checked_from_int(self.limits.max_store)
             .and_then(|store| store.checked_mul_int(self.limits.max_organisms_per_tile))
             .and_then(|biomass| biomass.checked_add(Fx::MAX.widen().mul_int(i64::from(CELLS))))
             .and_then(|carbon| carbon.checked_mul_int(self.chemistry.e_c))
-            .map(|_| ())
             .ok_or(RulesError::ProductOverflow {
                 a: "chemistry.e_c",
                 b: "the organic carbon a tile can hold",
-                max: Wide::MAX.to_int(),
-            })
+                max,
+            })?;
+        // `Limits::validate` has already checked that this product fits.
+        Wide::from_int(self.limits.max_energy)
+            .mul_int(self.limits.max_organisms_per_tile)
+            .checked_add(carbon_energy)
+            .map(|_| ())
+            .ok_or(RulesError::EnergyOverflow { max })
     }
 }
 
