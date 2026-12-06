@@ -78,6 +78,22 @@ impl GenotypeTable {
         id
     }
 
+    /// Adds one live organism to `id` without hashing a genome: for a child whose genome
+    /// equals its parent's.
+    ///
+    /// # Panics
+    /// If `id` is unknown or the live count would exceed `u32::MAX`.
+    pub fn retain(&mut self, id: GenotypeId) {
+        let entry = self
+            .entries
+            .get_mut(idx(id.0))
+            .expect("unknown genotype id");
+        entry.live_count = entry
+            .live_count
+            .checked_add(1)
+            .expect("genotype live count overflow");
+    }
+
     /// Removes one live organism from `id`.
     ///
     /// # Panics

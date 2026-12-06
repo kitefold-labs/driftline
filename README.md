@@ -15,8 +15,9 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
-> storage, the `SpatialGrid`, genomes, the neural controller and the matter and energy
-> ledgers exist; the rest of the simulation kernel does not yet. The design is in
+> storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
+> and a four-phase tick with division and mutation exist; the rest of the simulation kernel
+> does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
 - **License:** [Apache License 2.0](LICENSE)
@@ -94,8 +95,9 @@ To check a rules file:
 cargo run -p driftline-cli -- validate-rules path/to/rules.toml
 ```
 
-A rules file needs both sections. `[limits]` values are whole units.
-`[chemistry]` rates are raw fixed-point fractions, where 65536 is 1.0:
+A rules file needs all four sections. `[limits]` and `[division]` values are whole units.
+`[chemistry]` rates are raw fixed-point fractions, where 65536 is 1.0. `[mutation]` rates
+are parts per million, from 0 to 1000000:
 
 ```toml
 [limits]
@@ -107,6 +109,19 @@ max_organisms_per_tile = 65536
 diffusion_rate = 8192       # 1/8, the maximum
 decomposition_rate = 3277   # about 0.05; at most 65536
 e_c = 4                     # energy per unit of organic carbon, in whole units
+
+[division]
+min_energy = 8              # least energy a parent must hold to divide
+min_store = 2               # least C, N and P a parent must hold, each
+
+[mutation]                  # chance per division, at a radiation flux of 1
+point_ppm = 2000            # flip one parameter bit of one gene
+weight_ppm = 5000           # nudge one connection weight
+duplication_ppm = 500       # copy one gene under a new homology id
+deletion_ppm = 500          # remove one gene
+connection_ppm = 1000       # add a random connection gene
+condition_ppm = 200         # change one gene's expression condition
+max_ppm = 500000            # cap on each rate after flux and repair genes
 ```
 
 ## Organism storage and the spatial grid
@@ -115,7 +130,8 @@ e_c = 4                     # energy per unit of organic carbon, in whole units
 ascending `EntityId` order. `commit(dead, births)` is the only way rows come and
 go: it removes the rows at the `dead` indices, then merges `births` (newborns or
 arriving migrants, already ascending by id) into place. It panics on unsorted
-input or a duplicate id.
+input or a duplicate id. `set_stores` rewrites one organism's energy and element stores
+in place.
 
 `SpatialGrid` indexes those organisms by cell. `rebuild` is a counting sort, linear
 in the number of organisms plus cells, and `neighbours(x, y)` walks the 3x3 cells
@@ -137,8 +153,8 @@ rebuilt after a `commit` panics.
 `sense_and_decide` is the sense phase of a tick. For each organism, in index order,
 it reads the inputs, runs one propagation step of the genome's controller and
 records the chosen actions in `Actions`. It only reads `Organisms`, `MicroPatch`,
-`SpatialGrid` and the genotype table; applying the actions is a later phase that
-does not exist yet.
+`SpatialGrid` and the genotype table; the resolve phase applies the actions, and so far
+only `divide` (see the next section).
 
 - **Graph:** `Controller::compile` turns a genome's connection and bias genes into a
   graph of at most 64 nodes. Node ids 0 to 18 are inputs, 19 to 27 are outputs and
@@ -162,6 +178,40 @@ does not exist yet.
   are within -1 to 1. Neighbours further than one grid cell are not seen. Offsets and
   gradients are along the patch axes, not relative to the heading: core has no
   integer sine table yet. The scaling constants are in `sense.rs`, not `rules.toml`.
+
+## The tick, division and mutation
+
+`tick` runs one tile through the four phases of section 4.1 of the design doc, and
+`serial_commit` then applies every tile's births. Only sensing and division are in the
+tick so far: there is no movement, ingestion, diffusion, death or perturbation in it yet,
+and division has no energy cost.
+
+- **Double buffering:** the sense phase reads the organisms and the patch and writes the
+  `Actions`. The resolve phase reads the `Actions` and the organisms and writes
+  `PendingBirth` rows. Neither changes the organisms or the patch, so a tile's `tick` can
+  run on any thread. `Tile` holds one tile's state and these buffers.
+- **Division:** an organism that asked to divide does so if it holds at least
+  `division.min_energy` energy and `division.min_store` of each of C, N and P. The child
+  takes half of the energy and of each store, by raw value and rounded toward zero, and the
+  parent keeps the rest, so nothing is created or lost. The child starts at the parent's
+  position and heading. A tile holds at most `limits.max_organisms_per_tile` organisms
+  (and never more than its storage): when room runs out, the lowest ids divide and the
+  rest are refused.
+- **Mutation:** `mutate` rolls each of the six operators once per division: payload point
+  mutation, weight perturbation, gene duplication, gene deletion, new connection and
+  expression-condition change. An operator's chance is its `[mutation]` rate times the
+  tile's `radiation_flux`, divided by one plus the parent's expressed radiation-repair
+  genes, and capped at `max_ppm`. The draws are keyed by the world seed, the tick and the
+  parent's id, because the child has no id yet. A copied or point-mutated gene keeps its
+  `homology_id`; a duplicate and a new connection get a new one from
+  `HomologyId::from_event`. A weight perturbation moves a weight by at most 32 raw units
+  (1/8); that step is fixed in `mutation.rs`, not in `rules.toml`.
+- **Serial commit:** `serial_commit` walks the tiles in slice order, which must be `TileId`
+  order, and each tile's births in parent order. It gives each child the next `EntityId`
+  from one world counter, so ids are unique in the world and do not depend on which thread
+  stepped which tile. A child whose genome changed is interned as a new genotype; an
+  unchanged one adds to its parent's live count (`GenotypeTable::retain`), so a genotype
+  is recorded only when replication changes the genome.
 
 ## Matter ledgers and the energy budget
 

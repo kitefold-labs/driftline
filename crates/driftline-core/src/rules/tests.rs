@@ -24,7 +24,10 @@ fn only_parse_errors_have_a_source() {
 }
 
 const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n\
-     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n";
+     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
+     [division]\nmin_energy = 8\nmin_store = 2\n\
+     [mutation]\npoint_ppm = 2000\nweight_ppm = 5000\nduplication_ppm = 500\n\
+     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n";
 
 #[test]
 fn valid_file_loads() {
@@ -298,5 +301,102 @@ fn carbon_energy_check_rejects_a_carbon_maximum_that_itself_overflows() {
             }
         ),
         "{err:?}"
+    );
+}
+
+#[test]
+fn division_and_mutation_sections_load() {
+    let rules: Rules = VALID.parse().unwrap();
+    assert_eq!(
+        rules.division,
+        Division {
+            min_energy: 8,
+            min_store: 2
+        }
+    );
+    assert_eq!(
+        rules.mutation,
+        Mutation {
+            point_ppm: 2000,
+            weight_ppm: 5000,
+            duplication_ppm: 500,
+            deletion_ppm: 500,
+            connection_ppm: 1000,
+            condition_ppm: 200,
+            max_ppm: 500_000
+        }
+    );
+}
+
+/// Every key of the two sections, with its value in `VALID` and its maximum.
+const DIVISION_AND_MUTATION_KEYS: [(&str, &str, i64, i64); 9] = [
+    ("division", "min_energy", 8, 32_767),
+    ("division", "min_store", 2, 32_767),
+    ("mutation", "point_ppm", 2000, 1_000_000),
+    ("mutation", "weight_ppm", 5000, 1_000_000),
+    ("mutation", "duplication_ppm", 500, 1_000_000),
+    ("mutation", "deletion_ppm", 500, 1_000_000),
+    ("mutation", "connection_ppm", 1000, 1_000_000),
+    ("mutation", "condition_ppm", 200, 1_000_000),
+    ("mutation", "max_ppm", 500_000, 1_000_000),
+];
+
+#[test]
+fn division_and_mutation_bounds_are_accepted() {
+    for (_, key, valid, max) in DIVISION_AND_MUTATION_KEYS {
+        for bound in [0, max] {
+            let text = VALID.replace(&format!("{key} = {valid}\n"), &format!("{key} = {bound}\n"));
+            assert_ne!(text, VALID);
+            assert!(text.parse::<Rules>().is_ok(), "{key} = {bound}");
+        }
+    }
+}
+
+#[test]
+fn division_and_mutation_values_out_of_range_are_rejected_and_named() {
+    for (section, key, valid, max) in DIVISION_AND_MUTATION_KEYS {
+        for bad in [-1, max + 1] {
+            let text = VALID.replace(&format!("{key} = {valid}\n"), &format!("{key} = {bad}\n"));
+            let err = text.parse::<Rules>().unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!("{section}.{key} = {bad} is out of range: must be 0 to {max}")
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_division_and_mutation_keys_are_rejected_and_named() {
+    for section in ["[division]\n", "[mutation]\n"] {
+        let text = VALID.replace(section, &format!("{section}min_enrgy = 1\n"));
+        let err = text.parse::<Rules>().unwrap_err();
+        assert!(matches!(err, RulesError::Parse(_)), "{err:?}");
+        assert!(
+            err.to_string().contains("unknown field `min_enrgy`"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn missing_division_or_mutation_key_is_rejected_and_named() {
+    for (_, key, valid, _) in DIVISION_AND_MUTATION_KEYS {
+        let text = VALID.replace(&format!("{key} = {valid}\n"), "");
+        let err = text.parse::<Rules>().unwrap_err();
+        assert!(
+            err.to_string().contains(&format!("missing field `{key}`")),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn missing_mutation_section_is_rejected() {
+    let text = VALID.split("[mutation]").next().unwrap();
+    let err = text.parse::<Rules>().unwrap_err();
+    assert!(
+        err.to_string().contains("missing field `mutation`"),
+        "{err}"
     );
 }

@@ -21,6 +21,10 @@ pub struct Rules {
     pub limits: Limits,
     /// Rates for the Micro chemical fields.
     pub chemistry: Chemistry,
+    /// What an organism needs before it can divide.
+    pub division: Division,
+    /// Mutation rates at replication.
+    pub mutation: Mutation,
 }
 
 /// Configured maxima, in whole units.
@@ -46,6 +50,40 @@ pub struct Chemistry {
     pub decomposition_rate: i64,
     /// Energy held by one unit of organic carbon (design doc section 4.2), in whole units.
     pub e_c: i64,
+}
+
+/// What an organism needs before it can divide, in whole units.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Division {
+    /// Least energy a parent must hold. Compared as `Fx`.
+    pub min_energy: i64,
+    /// Least carbon, nitrogen and phosphorus a parent must hold, each. Compared as `Fx`.
+    pub min_store: i64,
+}
+
+/// Parts per million in a probability of 1.
+pub const PPM: u32 = 1_000_000;
+
+/// Mutation rates at replication (design doc section 4.3), in parts per million per
+/// division at a radiation flux of 1. Each operator is rolled once per division.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mutation {
+    /// Payload point mutation: one parameter bit of one gene flips.
+    pub point_ppm: i64,
+    /// Weight perturbation: one connection weight moves by a small amount.
+    pub weight_ppm: i64,
+    /// Gene duplication: one gene is copied under a new homology id.
+    pub duplication_ppm: i64,
+    /// Gene deletion: one gene is removed.
+    pub deletion_ppm: i64,
+    /// New connection: a random connection gene is added.
+    pub connection_ppm: i64,
+    /// Expression-condition change: one gene gets a different condition.
+    pub condition_ppm: i64,
+    /// Cap on each operator's rate after the radiation flux and repair genes are applied.
+    pub max_ppm: i64,
 }
 
 /// Why a rules file was rejected.
@@ -115,6 +153,8 @@ impl FromStr for Rules {
         let rules: Rules = toml::from_str(s).map_err(RulesError::Parse)?;
         rules.limits.validate()?;
         rules.chemistry.validate()?;
+        rules.division.validate()?;
+        rules.mutation.validate()?;
         rules.validate_carbon_energy()?;
         Ok(rules)
     }
@@ -177,6 +217,31 @@ impl Chemistry {
             i64::from(Fx::ONE.to_raw()),
         )?;
         in_range("chemistry.e_c", self.e_c, Wide::MAX.to_int())
+    }
+}
+
+impl Division {
+    fn validate(&self) -> Result<(), RulesError> {
+        let fx_max = i64::from(Fx::MAX.to_int());
+        in_range("division.min_energy", self.min_energy, fx_max)?;
+        in_range("division.min_store", self.min_store, fx_max)
+    }
+}
+
+impl Mutation {
+    fn validate(&self) -> Result<(), RulesError> {
+        for (key, value) in [
+            ("mutation.point_ppm", self.point_ppm),
+            ("mutation.weight_ppm", self.weight_ppm),
+            ("mutation.duplication_ppm", self.duplication_ppm),
+            ("mutation.deletion_ppm", self.deletion_ppm),
+            ("mutation.connection_ppm", self.connection_ppm),
+            ("mutation.condition_ppm", self.condition_ppm),
+            ("mutation.max_ppm", self.max_ppm),
+        ] {
+            in_range(key, value, i64::from(PPM))?;
+        }
+        Ok(())
     }
 }
 

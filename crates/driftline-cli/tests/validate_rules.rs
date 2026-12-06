@@ -4,7 +4,10 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 65536\n\
-     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n";
+     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
+     [division]\nmin_energy = 8\nmin_store = 2\n\
+     [mutation]\npoint_ppm = 2000\nweight_ppm = 5000\nduplication_ppm = 500\n\
+     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_driftline-cli"))
@@ -60,6 +63,39 @@ fn out_of_range_rate_prints_the_key_and_exits_non_zero() {
         stderr.contains("chemistry.diffusion_rate = 20000 is out of range"),
         "{stderr}"
     );
+}
+
+#[test]
+fn out_of_range_mutation_rate_prints_the_key_and_exits_non_zero() {
+    let text = VALID.replace("point_ppm = 2000", "point_ppm = 1000001");
+    let out = validate("mutation.toml", &text);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = stderr(out);
+    assert!(
+        stderr.contains("mutation.point_ppm = 1000001 is out of range: must be 0 to 1000000"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn out_of_range_division_threshold_prints_the_key_and_exits_non_zero() {
+    let text = VALID.replace("min_energy = 8", "min_energy = -1");
+    let out = validate("division.toml", &text);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = stderr(out);
+    assert!(
+        stderr.contains("division.min_energy = -1 is out of range"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn missing_division_section_names_it_and_exits_non_zero() {
+    let text = VALID.replace("[division]\nmin_energy = 8\nmin_store = 2\n", "");
+    let out = validate("no-division.toml", &text);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = stderr(out);
+    assert!(stderr.contains("missing field `division`"), "{stderr}");
 }
 
 #[test]

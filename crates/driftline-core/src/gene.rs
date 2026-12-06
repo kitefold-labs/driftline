@@ -13,7 +13,7 @@ use std::fmt;
 pub const GENE_BYTES: u32 = 16;
 
 /// Parameters occupy the top 48 payload bits.
-const PARAM_BITS: u32 = 48;
+pub(crate) const PARAM_BITS: u32 = 48;
 const PARAM_MASK: u64 = (1 << PARAM_BITS) - 1;
 
 /// Identifies a gene across genomes and generations. Created once, when the gene first

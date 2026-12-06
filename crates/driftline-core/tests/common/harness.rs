@@ -3,7 +3,8 @@
 //! the results into one checksum, which must be identical on every platform.
 //!
 //! `fold_micro` folds a `MicroPatch` run, `grid_tile` an `Organisms` and `SpatialGrid` run,
-//! and `fold_controller` a sense-phase run.
+//! `fold_controller` a sense-phase run and `division_run` a run of whole ticks with division
+//! and mutation.
 //!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
@@ -14,9 +15,11 @@
 use driftline_core::index::idx;
 use driftline_core::micro::{Element, Pool, SIDE};
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
+use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules};
 use driftline_core::{
-    Actions, Condition, ControllerState, Fx, Gene, Genome, GenotypeTable, HomologyId, MicroPatch,
-    Organism, Organisms, SpatialGrid, Table, Wide, activation, sense_and_decide,
+    Actions, Condition, ControllerState, Fx, Gene, GeneKind, Genome, GenotypeTable, HomologyId,
+    MicroPatch, Organism, Organisms, SpatialGrid, Table, TickContext, Tile, Wide, activation,
+    sense_and_decide, serial_commit, tick,
 };
 
 /// Number of operand pairs folded into the checksum.
@@ -97,6 +100,11 @@ pub(crate) fn checksum() -> u64 {
     fold_rng(&mut h);
     fold_micro(&mut h);
     fold_controller(&mut h);
+    h.word(division_run(|tiles, ctx| {
+        for tile in tiles {
+            tick(tile, ctx);
+        }
+    }));
     for tile in 0..GRID_TILES {
         h.word(grid_tile(tile));
     }
@@ -289,4 +297,138 @@ fn fold_controller(h: &mut Fnv) {
         }
         organisms.commit(&all, &rows);
     }
+}
+
+/// Tiles in the `division_run`.
+const DIVISION_TILES: u32 = 8;
+/// Room per tile. The rules maximum is lower, so that bound is the one that refuses.
+const DIVISION_CAPACITY: u32 = 192;
+
+/// Rules of the `division_run`, with mutation rates high enough that most divisions change
+/// the genome. Built as a value: rules parsing is kept out of the wasm32 build (see
+/// `ci/check-wasm-no-i128.sh`).
+fn division_rules() -> Rules {
+    Rules {
+        limits: Limits {
+            max_energy: 1_024,
+            max_store: 512,
+            max_organisms_per_tile: 160,
+        },
+        chemistry: Chemistry {
+            diffusion_rate: 8_000,
+            decomposition_rate: 3_277,
+            e_c: 4,
+        },
+        division: Division {
+            min_energy: 8,
+            min_store: 2,
+        },
+        mutation: Mutation {
+            point_ppm: 150_000,
+            weight_ppm: 200_000,
+            duplication_ppm: 100_000,
+            deletion_ppm: 50_000,
+            connection_ppm: 150_000,
+            condition_ppm: 50_000,
+            max_ppm: 600_000,
+        },
+    }
+}
+
+/// A division and mutation run: a few founders per tile divide for several ticks, their
+/// genomes mutating at a different radiation flux on each tile, until the tiles are full.
+///
+/// `step_tiles` must run `tick` on every tile, in any order and on any threads; the serial
+/// commit follows here. Returns a hash of every organism, the genotype table and the next
+/// entity id, so it covers the split, the mutation operators and identifier assignment.
+pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -> u64 {
+    let mut rng = SplitMix64(0x0D21_F71E_5EED_0005);
+    let rules = division_rules();
+    // Founder genomes: none, random neural genes, and neural genes with two repair genes.
+    let mut neural = |repair: u64| {
+        let genes = (0..24)
+            .map(|id| {
+                let [a, b, c, d, ..] = rng.next().to_le_bytes();
+                let value = i16::from_le_bytes([c, d]);
+                if id < repair {
+                    let kind = GeneKind::RadiationRepair;
+                    Gene::new(HomologyId(id), kind, Condition::Always, 0).expect("no parameters")
+                } else {
+                    Gene::connection(HomologyId(id), Condition::Always, a % 64, b % 64, value)
+                }
+            })
+            .collect();
+        Genome::new(genes).expect("distinct ids")
+    };
+    let founders = [Genome::new(vec![]).expect("no genes"), neural(0), neural(2)];
+    let mut genotypes = GenotypeTable::new();
+    let mut next_entity_id = 0;
+    let mut tiles: Vec<Tile> = (0..DIVISION_TILES)
+        .map(|t| {
+            let mut tile = Tile::with_capacity(DIVISION_CAPACITY);
+            // 0.5, 1, 1.5, ...: every tile mutates at its own rate.
+            tile.radiation_flux = Fx::from_raw(32_768 * i32::try_from(t + 1).expect("small"));
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let v = Fx::from_raw(rng.next_i32() & 0x0003_FFFF);
+                    tile.patch
+                        .set(Pool::Inorganic, Element::Carbon, x, y, v)
+                        .expect("in bounds");
+                }
+            }
+            let rows: Vec<Organism> = (0..6)
+                .map(|i| {
+                    let id = next_entity_id;
+                    next_entity_id += 1;
+                    Organism {
+                        id,
+                        genotype: genotypes.intern(founders[i % 3].clone()).0,
+                        // 22 bits: a position in 0..64 units.
+                        x: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
+                        y: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
+                        heading: 0,
+                        birth_tick: 0,
+                        energy: Fx::from_raw(rng.next_i32() & 0x03FF_FFFF),
+                        c: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+                        n: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+                        p: Fx::from_raw(rng.next_i32() & 0x01FF_FFFF),
+                    }
+                })
+                .collect();
+            tile.organisms.commit(&[], &rows);
+            tile
+        })
+        .collect();
+
+    for tick in 1..=8 {
+        let ctx = TickContext {
+            genotypes: &genotypes,
+            rules: &rules,
+            world_seed: 0x0D21_F71E_5EED_0006,
+            tick,
+        };
+        step_tiles(&mut tiles, &ctx);
+        serial_commit(&mut tiles, &mut genotypes, &mut next_entity_id);
+    }
+
+    let mut h = Fnv(0xCBF2_9CE4_8422_2325);
+    for tile in &tiles {
+        for i in 0..tile.organisms.len() {
+            let o = tile.organisms.get(i);
+            h.word(o.id);
+            h.word(u64::from(o.genotype));
+            h.word(o.birth_tick);
+            for store in [o.energy, o.c, o.n, o.p] {
+                h.opt(Some(i64::from(store.to_raw())));
+            }
+        }
+    }
+    for (_, genotype) in genotypes.iter() {
+        for chunk in genotype.hash.as_chunks::<8>().0 {
+            h.word(u64::from_le_bytes(*chunk));
+        }
+        h.word(u64::from(genotype.live_count));
+    }
+    h.word(next_entity_id);
+    h.0
 }
