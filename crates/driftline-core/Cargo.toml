@@ -10,6 +10,7 @@ repository.workspace = true
 blake3 = { version = "1.8.9", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+zstd = { version = "0.14.5", default-features = false }
 
 [lints]
 workspace = true

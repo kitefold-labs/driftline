@@ -16,7 +16,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
-> and a four-phase tick with division and mutation exist; the rest of the simulation kernel
+> a four-phase tick with division and mutation, and the canonical encoding with checkpoints
+> and the world-state hash exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
@@ -51,7 +52,7 @@ cargo test                 # also run with --release: overflow must panic there 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 ci/check-lints.sh          # proves each determinism lint rejects a violation
-ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target; fails on 128-bit arithmetic
+ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target and clang; fails on 128-bit arithmetic
 ci/coverage.sh             # runs the tests; fails below 95% line coverage (--html for a report)
 ```
 
@@ -61,7 +62,9 @@ lint (`crates/driftline-core/clippy.toml`). Lossy `as` casts are denied
 workspace-wide, and overflow panics in every profile, including fixed-point
 `Fx`/`Wide` arithmetic. `Fx` and `Wide` round toward zero and use no 128-bit
 arithmetic, so wasm32 stays on native instructions; CI checks the wasm32 build
-and compares its checksum with the native one under Node. `ci/check-lints.sh`
+and compares its checksum with the native one under Node. Checkpoints use zstd, which is
+C: every build needs a C compiler, and the wasm32 build needs a `clang` that can target
+wasm32. `ci/check-lints.sh`
 needs `jq`. CI runs all of the above on x86_64 and ARM64 for every pull request.
 
 Beyond the determinism gates, the workspace enables `clippy::pedantic` and
@@ -212,6 +215,37 @@ and division has no energy cost.
   stepped which tile. A child whose genome changed is interned as a new genotype; an
   unchanged one adds to its parent's live count (`GenotypeTable::retain`), so a genotype
   is recorded only when replication changes the genome.
+
+## Canonical encoding, checkpoints and the state hash
+
+`WorldState` is the root of what is saved and hashed: the tick, the seed, the next entity
+id, the genotype table and the tiles (section 4.5 of the design doc). One byte encoding
+serves both uses.
+
+- **Encoding:** `WorldState::encode` writes little-endian, fixed-width integers with `u32`
+  counts and lengths, fields in declared order and no padding. `canon.rs` has the `Writer`
+  and the `Reader` every part uses. The layout starts with the magic `DRFT` and a `u32`
+  schema version (1), and is described in `world.rs`.
+- **State hash:** `WorldState::state_hash` is BLAKE3 over those bytes. It is the same on
+  x86_64, ARM64 and wasm32: the wasm32 harness folds it into its checksum.
+- **Checkpoints:** `WorldState::checkpoint` is the encoding compressed with zstd, with a
+  content checksum. `WorldState::restore` gives back a world with the same state hash, and
+  running on from it equals never having stopped. The compressed bytes can change with
+  the zstd version; the hash cannot.
+- **What is state:** organisms, controller node values (recurrent connections read last
+  tick's values), each tile's radiation flux and chemical fields, genomes and live counts.
+  Left out, and rebuilt: the spatial grid, the action buffer, compiled controllers, genome
+  hashes and the table's hash index, and the commit count of `Organisms`. Storage capacity
+  is configuration, like the rules: the caller passes it to `restore`, and must pass the
+  same value to continue a run exactly. The `Ledger` is not part of `WorldState` yet,
+  because the tick does not use it yet.
+- **Malformed input:** `decode` and `restore` return a `CanonError` and never panic. Every
+  count is checked against the bytes that remain before anything is allocated, and the
+  caller bounds the rest: `max_bytes` caps the decompressed size, `max_tiles` the tile
+  count and `capacity` the organisms per tile. They also reject state the tick would
+  panic on: unsorted or repeated organism ids, an id at or above the next entity id, an
+  unknown genotype, a live count that does not match the organisms, a position off the
+  patch and a negative radiation flux.
 
 ## Matter ledgers and the energy budget
 
