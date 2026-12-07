@@ -81,6 +81,8 @@ pub fn resolve(
     let max = rules.limits.max_organisms_per_tile;
     let max = u32::try_from(max.clamp(0, i64::from(organisms.capacity())))
         .expect("clamped to a u32 capacity");
+    // Saturates on purpose: a tile already above the rules maximum has no room, and room
+    // is a count of divisions allowed, not conserved matter.
     let mut room = max.saturating_sub(organisms.len());
 
     for index in (0..organisms.len()).filter(|i| divide[idx(*i)]) {
