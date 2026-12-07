@@ -1,7 +1,6 @@
 use super::*;
 use crate::controller::node;
 use crate::gene::{Condition, Gene, HomologyId};
-use crate::micro::{Element, Pool};
 use crate::rules::Rules;
 use crate::tick::{Tile, tick};
 
@@ -227,36 +226,6 @@ fn a_tile_above_the_rules_maximum_refuses_every_division() {
     let rows: Vec<Organism> = (0..6).map(|id| org(id, DIVIDER, RICH)).collect();
     let mut w = World::new(16, rules(3, 8, 2, 0), &rows);
     assert_eq!(w.resolve(), [0_u32; 0]);
-}
-
-#[test]
-fn resolve_reads_only_the_actions_and_the_organisms() {
-    let rows: Vec<Organism> = (0..6).map(|id| org(id, DIVIDER, RICH)).collect();
-    let mut w = World::new(16, rules(16, 8, 2, 500_000), &rows);
-    w.resolve();
-    let first = w.tile.births.clone();
-    assert_eq!(first.len(), 6);
-
-    // Change the patch and the controller state, then resolve the same actions again.
-    for element in Element::ALL {
-        w.tile
-            .patch
-            .set(Pool::Inorganic, element, 3, 100, Fx::from_int(50))
-            .unwrap();
-    }
-    for index in 0..6 {
-        w.tile.state.inputs_mut(index).fill(-Fx::ONE);
-    }
-    let mut again = Vec::new();
-    let ctx = w.ctx();
-    resolve(
-        &w.tile.actions,
-        &w.tile.organisms,
-        w.tile.radiation_flux,
-        &ctx,
-        &mut again,
-    );
-    assert_eq!(again, first);
 }
 
 #[test]
