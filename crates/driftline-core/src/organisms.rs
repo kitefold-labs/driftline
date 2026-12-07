@@ -12,7 +12,7 @@ use crate::index::idx;
 /// This is the design doc's `Organism` without `tier`, `cluster` and neural state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Organism {
-    /// `EntityId`: unique within a tile, and the sort key.
+    /// `EntityId`: unique in the world, never reused, and the sort key.
     pub id: u64,
     /// `GenotypeId`.
     pub genotype: u32,
@@ -135,6 +135,25 @@ impl Organisms {
             n: self.n[i],
             p: self.p[i],
         }
+    }
+
+    /// The most organisms this storage can hold.
+    #[must_use]
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
+    /// Replaces the energy and element stores of the organism at `index`. Ids, order and
+    /// positions do not change, so a `SpatialGrid` built before the call still matches.
+    ///
+    /// # Panics
+    /// If `index` is not below `len()`.
+    pub fn set_stores(&mut self, index: u32, energy: Fx, c: Fx, n: Fx, p: Fx) {
+        let i = idx(index);
+        self.energy[i] = energy;
+        self.c[i] = c;
+        self.n[i] = n;
+        self.p[i] = p;
     }
 
     fn set_row(&mut self, index: u32, o: &Organism) {

@@ -201,7 +201,7 @@ pub struct ControllerState {
     ids: Vec<u64>,
     /// Compiled graphs, indexed by `GenotypeId`. Ids are dense and never reused.
     // shortcut: extinct genotypes keep their graph and every tile compiles its own copy,
-    // share one cache per genotype table and drop extinct entries when the tick loop exists.
+    // share one cache per genotype table and drop extinct entries; see `Tile::state`.
     controllers: Vec<Controller>,
     /// Hash of the genome behind the newest entry of `controllers`, to catch a `sync` with a
     /// table this state was not built from.

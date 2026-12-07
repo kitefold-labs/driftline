@@ -6,7 +6,7 @@ mod harness;
 
 /// Update only for an intended change to arithmetic semantics. `ci/check-wasm-checksum.mjs`
 /// reads this constant from here, so nothing in `ci/` needs changing with it.
-pub const EXPECTED_CHECKSUM: u64 = 555_168_032_396_293_850;
+pub const EXPECTED_CHECKSUM: u64 = 13_200_414_055_074_564_235;
 
 #[test]
 fn checksum_matches_committed_value() {
@@ -54,5 +54,36 @@ fn grid_queries_do_not_depend_on_thread_count() {
         parallel.sort_unstable();
         let expected: Vec<(u64, u64)> = (0..).zip(serial.iter().copied()).collect();
         assert_eq!(parallel, expected, "{threads} threads");
+    }
+}
+
+/// Whole ticks with division and mutation give the same organisms, entity ids and genotype
+/// ids however many threads step the tiles: ids are assigned in the serial commit, in tile
+/// order, and each tile's tick writes only to that tile.
+///
+/// Like the grid test above, this is a tripwire for shared mutable state and for an id
+/// that depends on scheduling. `EXPECTED_CHECKSUM` folds the same run, stepped serially.
+#[test]
+fn division_does_not_depend_on_thread_count() {
+    let serial = harness::division_run(|tiles, ctx| {
+        for tile in tiles {
+            driftline_core::tick(tile, ctx);
+        }
+    });
+    for threads in [1, 2, 8] {
+        let parallel = harness::division_run(|tiles, ctx| {
+            let per_thread = tiles.len().div_ceil(threads);
+            std::thread::scope(|scope| {
+                // Spawned last tile first, so no thread order matches tile order.
+                for chunk in tiles.chunks_mut(per_thread).rev() {
+                    scope.spawn(move || {
+                        for tile in chunk.iter_mut().rev() {
+                            driftline_core::tick(tile, ctx);
+                        }
+                    });
+                }
+            });
+        });
+        assert_eq!(parallel, serial, "{threads} threads");
     }
 }
