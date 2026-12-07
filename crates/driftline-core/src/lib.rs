@@ -1,9 +1,11 @@
 //! Deterministic simulation kernel for Driftline.
 //!
-//! Pure Rust with no rendering or network dependencies. Floats, hash collections
-//! and `usize` are denied by lint here; see `clippy.toml` in this crate.
+//! No rendering or network dependencies; the one dependency that is not Rust is zstd, for
+//! checkpoints. Floats, hash collections and `usize` are denied by lint here; see
+//! `clippy.toml` in this crate.
 
 pub mod activation;
+pub mod canon;
 pub mod controller;
 pub mod fx;
 pub mod gene;
@@ -22,8 +24,10 @@ pub mod sense;
 pub mod table;
 pub mod tick;
 pub mod wide;
+pub mod world;
 
 pub use activation::activation;
+pub use canon::CanonError;
 pub use controller::{Controller, ControllerState};
 pub use fx::Fx;
 pub use gene::{Condition, Gene, GeneError, GeneKind, HomologyId};
@@ -39,3 +43,4 @@ pub use sense::{Actions, sense_and_decide};
 pub use table::Table;
 pub use tick::{TickContext, Tile, serial_commit, tick};
 pub use wide::Wide;
+pub use world::WorldState;
