@@ -308,6 +308,37 @@ fn actions_for_other_organisms_panic() {
 }
 
 #[test]
+fn a_stale_buffer_panics_before_anything_changes() {
+    let rows: Vec<Organism> = (0..3).map(|id| org(id, DIVIDER, RICH)).collect();
+    let mut w = World::new(8, rules(8, 8, 2, 0), &rows);
+    w.resolve();
+    // Id 1 dies after resolve: the second row's index now names id 2, and the third
+    // row's index names nobody.
+    w.tile.organisms.commit(&[1], &[]);
+    let before = w.rows();
+    let genotypes = w.genotypes.len();
+    let live = w.genotypes.get(GenotypeId(DIVIDER)).unwrap().live_count;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.commit()));
+    let message = *result.unwrap_err().downcast::<&str>().unwrap();
+    assert_eq!(message, "births are stale: a parent moved since resolve");
+    assert_eq!(w.rows(), before);
+    assert_eq!(w.genotypes.len(), genotypes);
+    assert_eq!(
+        w.genotypes.get(GenotypeId(DIVIDER)).unwrap().live_count,
+        live
+    );
+}
+
+#[test]
+#[should_panic(expected = "next entity id is in use")]
+fn a_counter_at_an_id_in_use_panics() {
+    let mut w = World::new(8, rules(8, 8, 2, 0), &[org(4, DIVIDER, RICH)]);
+    w.next_entity_id = 4;
+    w.resolve();
+    w.commit();
+}
+
+#[test]
 fn commit_assigns_ascending_ids_from_the_counter_and_appends() {
     let rows = [
         org(2, DIVIDER, RICH),

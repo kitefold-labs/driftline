@@ -25,6 +25,8 @@ pub const MUTATION_SALT: u32 = 1 << 31;
 pub struct PendingBirth {
     /// Index of the parent in its tile's [`Organisms`]; valid until the next commit.
     pub parent: u32,
+    /// The parent's id, so the serial commit can tell a stale index from a live one.
+    pub parent_id: u64,
     /// The child: the parent's position and heading, its share of each store, born this
     /// tick. Until the serial commit, `id` is 0 and `genotype` is the parent's.
     pub child: Organism,
@@ -109,6 +111,7 @@ pub fn resolve(
         let half = |v: Fx| Fx::from_raw(v.to_raw() / 2);
         births.push(PendingBirth {
             parent: index,
+            parent_id: parent.id,
             child: Organism {
                 id: 0,
                 birth_tick: ctx.tick,
@@ -136,14 +139,33 @@ pub fn resolve(
 /// makes the merge an append.
 ///
 /// # Panics
-/// If `births` is not what [`resolve`] wrote for these `organisms` since their last commit,
-/// or `next_entity_id` reaches an id that is in use.
+/// If a row's parent is no longer at its index, the children would not fit, or
+/// `next_entity_id` is not above every id in use. These checks run before anything
+/// changes, so a panic leaves `organisms` and `genotypes` as they were.
 pub fn commit_births(
     organisms: &mut Organisms,
     births: &mut Vec<PendingBirth>,
     genotypes: &mut GenotypeTable,
     next_entity_id: &mut u64,
 ) {
+    let len = organisms.len();
+    assert!(
+        births
+            .iter()
+            .all(|b| b.parent < len && organisms.get(b.parent).id == b.parent_id),
+        "births are stale: a parent moved since resolve"
+    );
+    assert!(
+        births.len() <= idx(organisms.capacity() - len),
+        "organism capacity exceeded"
+    );
+    assert!(
+        organisms
+            .ids()
+            .last()
+            .is_none_or(|last| *next_entity_id > *last),
+        "next entity id is in use"
+    );
     // shortcut: allocates one Vec per tile and tick that has births, keep a buffer on the
     // tile if profiling shows it.
     let children: Vec<Organism> = births
