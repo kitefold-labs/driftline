@@ -153,7 +153,7 @@ impl FromStr for Rules {
         let rules: Rules = toml::from_str(s).map_err(RulesError::Parse)?;
         rules.limits.validate()?;
         rules.chemistry.validate()?;
-        rules.division.validate()?;
+        rules.division.validate(&rules.limits)?;
         rules.mutation.validate()?;
         rules.validate_carbon_energy()?;
         Ok(rules)
@@ -221,10 +221,11 @@ impl Chemistry {
 }
 
 impl Division {
-    fn validate(&self) -> Result<(), RulesError> {
-        let fx_max = i64::from(Fx::MAX.to_int());
-        in_range("division.min_energy", self.min_energy, fx_max)?;
-        in_range("division.min_store", self.min_store, fx_max)
+    /// A threshold above what an organism can hold would make division impossible. `limits`
+    /// must already be validated, so both maxima fit `Fx`.
+    fn validate(&self, limits: &Limits) -> Result<(), RulesError> {
+        in_range("division.min_energy", self.min_energy, limits.max_energy)?;
+        in_range("division.min_store", self.min_store, limits.max_store)
     }
 }
 

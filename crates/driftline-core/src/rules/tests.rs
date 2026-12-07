@@ -231,7 +231,9 @@ fn largest_e_c(text: &str) -> (i64, i64) {
 #[test]
 fn carbon_energy_density_is_bounded_by_the_organic_carbon_a_tile_can_hold() {
     // No organism energy, so only the product can overflow.
-    let text = VALID.replace("max_energy = 1024", "max_energy = 0");
+    let text = VALID
+        .replace("max_energy = 1024", "max_energy = 0")
+        .replace("min_energy = 8", "min_energy = 0");
     let (product, sum) = largest_e_c(&text);
     assert_eq!(product, sum);
     assert!(with_e_c(&text, product).parse::<Rules>().is_ok());
@@ -260,6 +262,7 @@ fn organism_energy_plus_carbon_energy_is_bounded() {
     let text = VALID
         .replace("max_energy = 1024", "max_energy = 32767")
         .replace("max_store = 512", "max_store = 1")
+        .replace("min_store = 2", "min_store = 1")
         .replace("= 65536", "= 4294967296");
     let (product, sum) = largest_e_c(&text);
     assert!(sum < product, "{sum} {product}");
@@ -290,6 +293,8 @@ fn carbon_energy_check_rejects_a_carbon_maximum_that_itself_overflows() {
     let text = VALID
         .replace("max_energy = 1024", "max_energy = 1")
         .replace("max_store = 512", "max_store = 1")
+        .replace("min_energy = 8", "min_energy = 1")
+        .replace("min_store = 2", "min_store = 1")
         .replace("= 65536", "= 140737488355327");
     let err = text.parse::<Rules>().unwrap_err();
     assert!(
@@ -328,10 +333,11 @@ fn division_and_mutation_sections_load() {
     );
 }
 
-/// Every key of the two sections, with its value in `VALID` and its maximum.
+/// Every key of the two sections, with its value in `VALID` and its maximum. The division
+/// thresholds are bounded by `VALID`'s `max_energy` and `max_store`.
 const DIVISION_AND_MUTATION_KEYS: [(&str, &str, i64, i64); 9] = [
-    ("division", "min_energy", 8, 32_767),
-    ("division", "min_store", 2, 32_767),
+    ("division", "min_energy", 8, 1024),
+    ("division", "min_store", 2, 512),
     ("mutation", "point_ppm", 2000, 1_000_000),
     ("mutation", "weight_ppm", 5000, 1_000_000),
     ("mutation", "duplication_ppm", 500, 1_000_000),

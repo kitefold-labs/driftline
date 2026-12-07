@@ -111,8 +111,8 @@ decomposition_rate = 3277   # about 0.05; at most 65536
 e_c = 4                     # energy per unit of organic carbon, in whole units
 
 [division]
-min_energy = 8              # least energy a parent must hold to divide
-min_store = 2               # least C, N and P a parent must hold, each
+min_energy = 8              # least energy a parent must hold to divide; at most max_energy
+min_store = 2               # least C, N and P a parent must hold, each; at most max_store
 
 [mutation]                  # chance per division, at a radiation flux of 1
 point_ppm = 2000            # flip one parameter bit of one gene
