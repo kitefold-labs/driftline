@@ -43,6 +43,9 @@ pub struct Tile {
     /// Spatial index, rebuilt by the sense phase.
     pub grid: SpatialGrid,
     /// Controller node values, parallel to `organisms`. Paired with one genotype table.
+    // shortcut: each tile's `sync` compiles every genotype born anywhere in the world, so
+    // compile work and memory grow as tiles x genotypes, and a tile with no births still
+    // allocates. Move to one controller cache per genotype table when that cost shows.
     pub state: ControllerState,
     /// The `ActionBuffer`: what the sense phase recorded this tick.
     pub actions: Actions,
