@@ -34,7 +34,10 @@ The 173 is noise from other work on the machine: the same binary gave the same h
 why the CI gate uses a 50% threshold.
 
 On GitHub Actions `ubuntu-latest` (x86_64) the CI `bench` job, which runs 200 ticks, gave
-183 ticks/s and the same hash as the same command here. That is the committed baseline.
+183 ticks/s on one run and 123 on the next, for the same code, and both times the same
+hash as the same command here. The committed baseline is the lower one. With the 50%
+threshold the job fails below 61 ticks/s, so it catches a slowdown of about half or more,
+not a small one.
 
 The benchmark rules cap the tile at 5,000 organisms, so the population is 5,000 on every
 tick and no organism divides. The founders carry three genomes: one with no genes and two
