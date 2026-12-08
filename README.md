@@ -16,7 +16,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
-> and a four-phase tick with division and mutation exist; the rest of the simulation kernel
+> a four-phase tick with division and mutation, a seeded world with a state hash, and the
+> `run` and `bench` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
@@ -123,6 +124,41 @@ connection_ppm = 1000       # add a random connection gene
 condition_ppm = 200         # change one gene's expression condition
 max_ppm = 500000            # cap on each rate after flux and repair genes
 ```
+
+## Running and benchmarking a world
+
+`run` builds a world from a seed and a rules file, steps it and prints its state hash.
+`bench` times the same world and writes a JSON report:
+
+```sh
+cargo run --release -p driftline-cli -- run path/to/rules.toml --seed 1 --ticks 200
+cargo run --release -p driftline-cli -- bench crates/driftline-cli/bench/rules.toml \
+    --seed 1 --ticks 200 --baseline crates/driftline-cli/bench/baseline.toml
+```
+
+- **World:** one tile, a 128x128 patch with 5,000 founders. `World::new` draws the patch
+  and the founders from the seed with the kernel's own PRNG, so the same seed, rules and
+  tick count always give the same hash. The rules must allow 5,000 organisms on a tile.
+  `World::step` runs the tiles one after another, then the serial commit.
+- **State hash:** BLAKE3 over the tick, every tile (patch, organisms, radiation flux), the
+  genotype table (genome hashes and live counts) and the next entity id, in a fixed-width
+  little-endian encoding. `world.rs` defines the format. Controller node values are not in
+  it yet.
+- **`bench`:** runs the world five times and reports the fastest as whole ticks per
+  second, with the hash, the commit and the rustc version. The report goes to standard
+  output, and to a file with `--out FILE`. All five runs must give the same hash.
+- **Regression gate:** with `--baseline FILE`, `bench` exits 1 if the hash differs from
+  the baseline's or if ticks per second is more than `--max-slowdown PCT` (default 25)
+  below it. The baseline is a TOML file with `ticks_per_second` and `hash`. CI runs the
+  command above against `crates/driftline-cli/bench/baseline.toml` with a 50% threshold.
+- **Benchmark rules:** `crates/driftline-cli/bench/rules.toml` caps the tile at 5,000
+  organisms, so the population stays at 5,000 and nothing divides during the benchmark.
+- **Throughput:** the design document's target is 1,000 ticks per second for this patch.
+  The kernel does not reach it yet. The measurement and the profile are in
+  [crates/driftline-cli/bench/profile.md](crates/driftline-cli/bench/profile.md).
+
+All three commands exit 2 on bad arguments and 1 on a failure, such as a rules file that
+does not validate.
 
 ## Organism storage and the spatial grid
 

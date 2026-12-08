@@ -71,6 +71,19 @@ impl Tile {
             births: Vec::new(),
         }
     }
+
+    /// Appends the canonical encoding of the tile's state: the patch as
+    /// [`MicroPatch::encode`] writes it, the organisms as [`Organisms::encode`] writes
+    /// them, then `radiation_flux` as a little-endian `i32` raw. The grid, the actions and
+    /// the births are buffers rebuilt every tick, and are left out.
+    // shortcut: controller node values are left out although recurrent connections carry
+    // them from tick to tick, so two tiles can differ and encode the same. Add them before
+    // checkpoints restore a tile from these bytes.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        self.patch.encode(out);
+        self.organisms.encode(out);
+        out.extend_from_slice(&self.radiation_flux.to_raw().to_le_bytes());
+    }
 }
 
 /// Phase 1, perturb and geodynamics. Nothing is scheduled yet, so it does nothing.

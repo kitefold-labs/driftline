@@ -60,6 +60,7 @@ name = "driftline-cli"
 version = "0.1.0"
 dependencies = [
  "driftline-core",
+ "toml",
 ]
 
 [[package]]

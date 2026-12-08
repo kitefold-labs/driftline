@@ -220,3 +220,49 @@ fn a_dead_index_past_the_end_is_rejected() {
 fn growing_past_the_capacity_is_rejected() {
     storage(3, &[1, 2, 3]).commit(&[0], &orgs(&[4, 5]));
 }
+
+#[test]
+fn encode_writes_a_count_then_fixed_width_little_endian_rows() {
+    let mut o = Organisms::with_capacity(8);
+    let mut out = vec![0xAA];
+    o.encode(&mut out);
+    assert_eq!(out, [0xAA, 0, 0, 0, 0], "empty storage is a zero count");
+
+    let row = |id: u64| Organism {
+        id,
+        genotype: 0x0A0B_0C0D,
+        birth_tick: 0x1112_1314_1516_1718,
+        x: Fx::from_raw(0x2122_2324),
+        y: Fx::from_raw(-2),
+        heading: 0x3132,
+        energy: Fx::from_raw(0x4142_4344),
+        c: Fx::from_raw(0x5152_5354),
+        n: Fx::from_raw(0x6162_6364),
+        p: Fx::from_raw(0x7172_7374),
+    };
+    o.commit(
+        &[],
+        &[row(0x0102_0304_0506_0708), row(0x0102_0304_0506_0709)],
+    );
+    let mut out = Vec::new();
+    o.encode(&mut out);
+    #[rustfmt::skip]
+    let first = [
+        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // id
+        0x0D, 0x0C, 0x0B, 0x0A, // genotype
+        0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11, // birth tick
+        0x24, 0x23, 0x22, 0x21, // x
+        0xFE, 0xFF, 0xFF, 0xFF, // y
+        0x32, 0x31, // heading
+        0x44, 0x43, 0x42, 0x41, // energy
+        0x54, 0x53, 0x52, 0x51, // c
+        0x64, 0x63, 0x62, 0x61, // n
+        0x74, 0x73, 0x72, 0x71, // p
+    ];
+    assert_eq!(out.len(), 4 + 2 * 46);
+    assert_eq!(out[..4], [2, 0, 0, 0]);
+    assert_eq!(out[4..50], first);
+    // The second row differs from the first in the low byte of its id only.
+    assert_eq!(out[50], 0x09);
+    assert_eq!(out[51..], first[1..]);
+}

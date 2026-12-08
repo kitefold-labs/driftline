@@ -198,3 +198,31 @@ fn a_tile_at_its_maximum_keeps_ticking() {
     }
     assert_eq!(w.tiles[0].organisms.len(), 10);
 }
+
+#[test]
+fn a_tile_encodes_its_patch_then_its_organisms_then_its_flux() {
+    let mut w = World::new(1, 64, 3, rules(64, 0));
+    let tile = &mut w.tiles[0];
+    tile.radiation_flux = Fx::from_raw(0x0102_0304);
+    let mut expected = bytes(&tile.patch);
+    tile.organisms.encode(&mut expected);
+    expected.extend_from_slice(&[4, 3, 2, 1]);
+
+    // Appends: what is already in the buffer stays.
+    let mut out = vec![0xAA];
+    tile.encode(&mut out);
+    assert_eq!(out[0], 0xAA);
+    assert_eq!(out[1..], expected);
+
+    // Ticking fills the buffers and the controller state, which are not encoded.
+    let ctx = TickContext {
+        genotypes: &w.genotypes,
+        rules: &w.rules,
+        world_seed: SEED,
+        tick: 1,
+    };
+    tick(&mut w.tiles[0], &ctx);
+    let mut after = Vec::new();
+    w.tiles[0].encode(&mut after);
+    assert_eq!(after, expected);
+}
