@@ -156,6 +156,26 @@ impl Organisms {
         self.p[i] = p;
     }
 
+    /// Appends the canonical encoding: a little-endian `u32` organism count, then one
+    /// 46-byte row per organism in index order, which is ascending id order. A row is
+    /// `id` (`u64`), `genotype` (`u32`), `birth_tick` (`u64`), `x`, `y` (`i32` raw each),
+    /// `heading` (`u16`), then `energy`, `c`, `n`, `p` (`i32` raw each), all little-endian
+    /// with no padding. The capacity and the generation are not state and are left out.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.len().to_le_bytes());
+        for i in 0..self.id.len() {
+            out.extend_from_slice(&self.id[i].to_le_bytes());
+            out.extend_from_slice(&self.genotype[i].to_le_bytes());
+            out.extend_from_slice(&self.birth_tick[i].to_le_bytes());
+            out.extend_from_slice(&self.x[i].to_raw().to_le_bytes());
+            out.extend_from_slice(&self.y[i].to_raw().to_le_bytes());
+            out.extend_from_slice(&self.heading[i].to_le_bytes());
+            for store in [self.energy[i], self.c[i], self.n[i], self.p[i]] {
+                out.extend_from_slice(&store.to_raw().to_le_bytes());
+            }
+        }
+    }
+
     fn set_row(&mut self, index: u32, o: &Organism) {
         let i = idx(index);
         self.id[i] = o.id;

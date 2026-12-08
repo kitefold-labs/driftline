@@ -1,0 +1,16 @@
+# Baseline of the CI `bench` job (.github/workflows/ci.yml):
+#
+#   cargo run --release --locked -p driftline-cli -- bench \
+#     crates/driftline-cli/bench/rules.toml --seed 1 --ticks 200
+#
+# Recorded on: GitHub Actions `ubuntu-latest` (x86_64, image ubuntu-26.04 20261129.15.1),
+# by the `bench` job of the pull request that added this file. Two runs of that job on
+# the same code gave 183 and 123 ticks/s, so runners differ by a third. The lower one is
+# recorded, so that a slow runner does not fail the job.
+#
+# To record a new one, copy `ticks_per_second` and `hash` from that command's report, as
+# printed by the CI job on `ubuntu-latest`, and say here which runner it was. Change the
+# hash only for an intended change to the kernel, the seeded setup or the hash format.
+
+ticks_per_second = 123
+hash = "6cc1fbc3aef6674b7bf10b8b776305f2c4742fee0bc0e88bfa5f4a1f5eedce7e"

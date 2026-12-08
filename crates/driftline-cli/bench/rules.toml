@@ -1,0 +1,28 @@
+# Rules of the `bench` command's world: one 128x128 patch with 5,000 founders.
+#
+# max_organisms_per_tile equals the founder count, so the population stays at 5,000 for
+# the whole run and every tick costs the same. The kernel has no death yet, so with any
+# room the tile would only grow. The other values are the README's example.
+
+[limits]
+max_energy = 1024
+max_store = 512
+max_organisms_per_tile = 5000
+
+[chemistry]
+diffusion_rate = 8192
+decomposition_rate = 3277
+e_c = 4
+
+[division]
+min_energy = 8
+min_store = 2
+
+[mutation]
+point_ppm = 2000
+weight_ppm = 5000
+duplication_ppm = 500
+deletion_ppm = 500
+connection_ppm = 1000
+condition_ppm = 200
+max_ppm = 500000

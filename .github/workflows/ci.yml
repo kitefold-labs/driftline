@@ -75,3 +75,18 @@ jobs:
           tool: cargo-llvm-cov@0.9.2
       - name: Line coverage is at least 95%
         run: ci/coverage.sh --summary-only
+
+  bench:
+    name: bench
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install
+      # Fails if the state hash differs from the baseline's, or if throughput is more than
+      # 50% below it. The threshold is wide because shared runners differ in speed; the
+      # hash check is exact. The baseline file says how to record a new one.
+      - name: Benchmark matches the baseline hash and is not slower than the threshold
+        run: >
+          cargo run --release --locked -p driftline-cli -- bench
+          crates/driftline-cli/bench/rules.toml --seed 1 --ticks 200
+          --baseline crates/driftline-cli/bench/baseline.toml --max-slowdown 50
