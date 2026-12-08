@@ -33,6 +33,9 @@ The 173 is noise from other work on the machine: the same binary gave the same h
 232 before and 231 after. One invocation in three was 25% low even with best-of-5, which is
 why the CI gate uses a 50% threshold.
 
+On GitHub Actions `ubuntu-latest` (x86_64) the CI `bench` job, which runs 200 ticks, gave
+183 ticks/s and the same hash as the same command here. That is the committed baseline.
+
 The benchmark rules cap the tile at 5,000 organisms, so the population is 5,000 on every
 tick and no organism divides. The founders carry three genomes: one with no genes and two
 with 24 genes each.

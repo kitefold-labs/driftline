@@ -3,11 +3,12 @@
 #   cargo run --release --locked -p driftline-cli -- bench \
 #     crates/driftline-cli/bench/rules.toml --seed 1 --ticks 200
 #
-# Recorded on: a local AMD Ryzen 9 9950X3D, not yet on the CI runner.
+# Recorded on: GitHub Actions `ubuntu-latest` (x86_64, image ubuntu-26.04 20261129.15.1),
+# by the `bench` job of the pull request that added this file.
 #
 # To record a new one, copy `ticks_per_second` and `hash` from that command's report, as
 # printed by the CI job on `ubuntu-latest`, and say here which runner it was. Change the
 # hash only for an intended change to the kernel, the seeded setup or the hash format.
 
-ticks_per_second = 237
+ticks_per_second = 183
 hash = "6cc1fbc3aef6674b7bf10b8b776305f2c4742fee0bc0e88bfa5f4a1f5eedce7e"
