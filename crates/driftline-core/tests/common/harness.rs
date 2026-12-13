@@ -4,7 +4,7 @@
 //!
 //! `fold_micro` folds a `MicroPatch` run, `grid_tile` an `Organisms` and `SpatialGrid` run,
 //! `fold_controller` a sense-phase run and `division_run` a run of whole ticks with division
-//! and mutation.
+//! and mutation, and the canonical encoding and state hash of the world it ends with.
 //!
 //! Operands come from a local integer-only splitmix64; `fold_rng` then folds the
 //! production generators in `driftline_core::rng`.
@@ -18,8 +18,8 @@ use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
 use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules};
 use driftline_core::{
     Actions, Condition, ControllerState, Fx, Gene, GeneKind, Genome, GenotypeTable, HomologyId,
-    MicroPatch, Organism, Organisms, SpatialGrid, Table, TickContext, Tile, Wide, activation,
-    sense_and_decide, serial_commit, tick,
+    MicroPatch, Organism, Organisms, SpatialGrid, Table, TickContext, Tile, Wide, WorldState,
+    activation, sense_and_decide, serial_commit, tick,
 };
 
 /// Number of operand pairs folded into the checksum.
@@ -303,6 +303,10 @@ fn fold_controller(h: &mut Fnv) {
 const DIVISION_TILES: u32 = 8;
 /// Room per tile. The rules maximum is lower, so that bound is the one that refuses.
 const DIVISION_CAPACITY: u32 = 192;
+/// Ticks of the `division_run`.
+const DIVISION_TICKS: u64 = 8;
+/// World seed of the `division_run`.
+const DIVISION_SEED: u64 = 0x0D21_F71E_5EED_0006;
 
 /// Rules of the `division_run`, with mutation rates high enough that most divisions change
 /// the genome. Built as a value: rules parsing is kept out of the wasm32 build (see
@@ -339,8 +343,9 @@ fn division_rules() -> Rules {
 /// genomes mutating at a different radiation flux on each tile, until the tiles are full.
 ///
 /// `step_tiles` must run `tick` on every tile, in any order and on any threads; the serial
-/// commit follows here. Returns a hash of every organism, the genotype table and the next
-/// entity id, so it covers the split, the mutation operators and identifier assignment.
+/// commit follows here. Returns a hash of every organism, the genotype table, the next
+/// entity id and the world-state hash, so it covers the split, the mutation operators,
+/// identifier assignment and the canonical encoding.
 pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -> u64 {
     let mut rng = SplitMix64(0x0D21_F71E_5EED_0005);
     let rules = division_rules();
@@ -400,11 +405,11 @@ pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -
         })
         .collect();
 
-    for tick in 1..=8 {
+    for tick in 1..=DIVISION_TICKS {
         let ctx = TickContext {
             genotypes: &genotypes,
             rules: &rules,
-            world_seed: 0x0D21_F71E_5EED_0006,
+            world_seed: DIVISION_SEED,
             tick,
         };
         step_tiles(&mut tiles, &ctx);
@@ -430,5 +435,32 @@ pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -
         h.word(u64::from(genotype.live_count));
     }
     h.word(next_entity_id);
+    fold_world(
+        &mut h,
+        &WorldState {
+            tick: DIVISION_TICKS,
+            seed: DIVISION_SEED,
+            next_entity_id,
+            genotypes,
+            tiles,
+        },
+    );
     h.0
+}
+
+/// Folds a world through the canonical encoding: its state hash, and the hash of what a
+/// checkpoint of it restores to, so the wasm32 build runs the encoder, zstd, the decoder
+/// and the hash. Only hashes of the state are folded: compressed bytes may change with zstd.
+fn fold_world(h: &mut Fnv, world: &WorldState) {
+    let mut bytes = Vec::new();
+    world.encode(&mut bytes);
+    let size = u64::try_from(bytes.len()).expect("a length fits u64");
+    let restored =
+        WorldState::restore(&world.checkpoint(), size, DIVISION_TILES, DIVISION_CAPACITY)
+            .expect("a world restores from its own checkpoint");
+    for hash in [world.state_hash(), restored.state_hash()] {
+        for chunk in hash.as_chunks::<8>().0 {
+            h.word(u64::from_le_bytes(*chunk));
+        }
+    }
 }

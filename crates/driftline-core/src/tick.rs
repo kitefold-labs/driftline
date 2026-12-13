@@ -9,11 +9,13 @@
 //! perturbations are not part of the tick yet.
 
 use crate::Fx;
+use crate::canon::{CanonError, Reader, Writer};
 use crate::controller::ControllerState;
+use crate::fx::FRAC_BITS;
 use crate::genotypes::GenotypeTable;
 use crate::grid::SpatialGrid;
 use crate::lifecycle::{PendingBirth, commit_births, resolve};
-use crate::micro::MicroPatch;
+use crate::micro::{MicroPatch, SIDE};
 use crate::organisms::Organisms;
 use crate::rules::Rules;
 use crate::sense::{Actions, sense_and_decide};
@@ -70,6 +72,62 @@ impl Tile {
             actions: Actions::with_capacity(capacity),
             births: Vec::new(),
         }
+    }
+
+    /// Appends the canonical encoding: the radiation flux as an `i32` raw, the organisms
+    /// ([`Organisms::encode`]), their controller node values ([`ControllerState::encode`]),
+    /// then the patch's canonical bytes behind their `u32` length.
+    ///
+    /// The grid, the actions and the compiled controllers are rebuilt from this state by
+    /// the next tick, so they are not written.
+    ///
+    /// # Panics
+    /// If births are pending: a tile is encoded between ticks, after [`serial_commit`].
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        assert!(
+            self.births.is_empty(),
+            "a tile is encoded between ticks, after the serial commit"
+        );
+        Writer::new(out).i32(self.radiation_flux.to_raw());
+        self.organisms.encode(out);
+        self.state.encode(&self.organisms, out);
+        let mut patch = Vec::new();
+        self.patch.encode(&mut patch);
+        Writer::new(out).bytes(&patch);
+    }
+
+    /// Reads the canonical encoding into a tile with room for `capacity` organisms and
+    /// fresh buffers. Never panics on bad input.
+    ///
+    /// # Errors
+    /// If the input is cut short, the radiation flux is negative, the organisms or the
+    /// patch are invalid, or an organism's position is off the patch.
+    ///
+    /// # Panics
+    /// If `capacity * 64` does not fit in `u32`.
+    pub fn decode(r: &mut Reader<'_>, capacity: u32) -> Result<Self, CanonError> {
+        let radiation_flux = Fx::from_raw(r.i32()?);
+        if radiation_flux < Fx::ZERO {
+            return Err(CanonError::RadiationFlux);
+        }
+        let organisms = Organisms::decode(r, capacity)?;
+        // The grid panics on a position outside the patch, so reject one here.
+        let extent = i64::from(SIDE) << FRAC_BITS;
+        let on_patch = |v: &Fx| (0..extent).contains(&i64::from(v.to_raw()));
+        if !organisms.xs().iter().chain(organisms.ys()).all(on_patch) {
+            return Err(CanonError::Position);
+        }
+        let state = ControllerState::decode(r, &organisms)?;
+        let patch = MicroPatch::decode(r.bytes()?).map_err(CanonError::Patch)?;
+        Ok(Self {
+            organisms,
+            patch,
+            radiation_flux,
+            grid: SpatialGrid::micro(capacity),
+            state,
+            actions: Actions::with_capacity(capacity),
+            births: Vec::new(),
+        })
     }
 }
 

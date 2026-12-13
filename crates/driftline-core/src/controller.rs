@@ -10,6 +10,7 @@
 //! conditions need clusters, which do not exist yet, so those genes are treated as not
 //! expressed.
 
+use crate::canon::{CanonError, Reader, Writer};
 use crate::gene::Condition;
 use crate::genome::Genome;
 use crate::genotypes::{GenotypeId, GenotypeTable};
@@ -324,6 +325,46 @@ impl ControllerState {
         let nodes = &mut self.nodes.as_chunks_mut::<{ idx(ROW) }>().0[idx(index)];
         controller.step(nodes);
         nodes
+    }
+
+    /// Appends the node values of every organism in `organisms`, in its order:
+    /// [`MAX_NODES`] little-endian `i32` raws each, with no count, because the organism
+    /// count is the length.
+    ///
+    /// An organism this state has not been synced with yet (a newborn) is written as
+    /// zeros, which is what [`ControllerState::sync`] gives it, so the bytes do not depend
+    /// on whether `sync` has run since the last commit. The compiled controllers are a
+    /// cache of the genotype table and are not written.
+    pub fn encode(&self, organisms: &Organisms, out: &mut Vec<u8>) {
+        let mut w = Writer::new(out);
+        let rows = self.nodes.as_chunks::<{ idx(ROW) }>().0;
+        let mut rows = self.ids.iter().zip(rows).peekable();
+        // Both id lists are strictly ascending: one merge pass.
+        for id in organisms.ids() {
+            while rows.next_if(|(have, _)| *have < id).is_some() {}
+            let row = rows.next_if(|(have, _)| *have == id);
+            for node in row.map_or([Fx::ZERO; idx(ROW)], |(_, row)| *row) {
+                w.i32(node.to_raw());
+            }
+        }
+    }
+
+    /// Reads the node values [`ControllerState::encode`] wrote for `organisms`, into a
+    /// state with their capacity and nothing compiled; the next `sync` compiles every
+    /// genotype. Never panics on bad input.
+    ///
+    /// # Errors
+    /// If the input is cut short.
+    ///
+    /// # Panics
+    /// If the capacity of `organisms` times [`MAX_NODES`] does not fit in `u32`.
+    pub fn decode(r: &mut Reader<'_>, organisms: &Organisms) -> Result<Self, CanonError> {
+        let mut state = Self::with_capacity(organisms.capacity());
+        state.ids.extend_from_slice(organisms.ids());
+        for node in &mut state.nodes[..idx(organisms.len() * ROW)] {
+            *node = Fx::from_raw(r.i32()?);
+        }
+        Ok(state)
     }
 }
 

@@ -1,6 +1,7 @@
 //! `GenotypeTable`: one entry per unique genome, with an exact live count (design doc
 //! section 4.7). Ids are dense, never reused, and iteration is by id only.
 
+use crate::canon::{CanonError, Reader, Writer};
 use crate::genome::Genome;
 use crate::index::idx;
 use std::collections::BTreeMap;
@@ -124,5 +125,47 @@ impl GenotypeTable {
     /// Entries in ascending id order.
     pub fn iter(&self) -> impl Iterator<Item = (GenotypeId, &Genotype)> {
         (0..self.len()).map(GenotypeId).zip(&self.entries)
+    }
+}
+
+/// Fewest bytes an encoded entry takes: its live count, its genome's byte length and an
+/// empty genome's gene count.
+const MIN_ENTRY_BYTES: u32 = 12;
+
+impl GenotypeTable {
+    /// Appends the canonical encoding: a `u32` entry count, then every entry in id order
+    /// as its `u32` live count and its genome's canonical bytes behind their `u32` length.
+    ///
+    /// Genome hashes are not written; [`GenotypeTable::decode`] recomputes them.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        let mut w = Writer::new(out);
+        w.u32(self.len());
+        for entry in &self.entries {
+            w.u32(entry.live_count);
+            w.bytes(&entry.genome.encode());
+        }
+    }
+
+    /// Reads the canonical encoding, rehashing every genome. Never panics on bad input.
+    ///
+    /// # Errors
+    /// If the input is cut short, a genome is invalid, or two entries hold the same genome.
+    pub fn decode(r: &mut Reader<'_>) -> Result<Self, CanonError> {
+        let count = r.count(MIN_ENTRY_BYTES)?;
+        let mut table = Self::new();
+        for id in 0..count {
+            let live_count = r.u32()?;
+            let genome = Genome::decode(r.bytes()?).map_err(CanonError::Genome)?;
+            let hash = genome.hash();
+            if table.by_hash.insert(hash, GenotypeId(id)).is_some() {
+                return Err(CanonError::DuplicateGenome);
+            }
+            table.entries.push(Genotype {
+                genome,
+                hash,
+                live_count,
+            });
+        }
+        Ok(table)
     }
 }
