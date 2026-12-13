@@ -156,6 +156,27 @@ impl Organisms {
         self.p[i] = p;
     }
 
+    /// Appends the canonical encoding: a little-endian `u32` organism count, then each
+    /// organism in index order as `id` (`u64`), `genotype` (`u32`), `birth_tick` (`u64`),
+    /// `x`, `y` (`i32` raw), `heading` (`u16`), `energy`, `c`, `n`, `p` (`i32` raw). All
+    /// little-endian, 46 bytes an organism, no padding. The world state hash covers these
+    /// bytes, so the layout is frozen.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.len().to_le_bytes());
+        for index in 0..self.len() {
+            let o = self.get(index);
+            out.extend_from_slice(&o.id.to_le_bytes());
+            out.extend_from_slice(&o.genotype.to_le_bytes());
+            out.extend_from_slice(&o.birth_tick.to_le_bytes());
+            out.extend_from_slice(&o.x.to_raw().to_le_bytes());
+            out.extend_from_slice(&o.y.to_raw().to_le_bytes());
+            out.extend_from_slice(&o.heading.to_le_bytes());
+            for store in [o.energy, o.c, o.n, o.p] {
+                out.extend_from_slice(&store.to_raw().to_le_bytes());
+            }
+        }
+    }
+
     fn set_row(&mut self, index: u32, o: &Organism) {
         let i = idx(index);
         self.id[i] = o.id;

@@ -22,6 +22,7 @@ pub mod sense;
 pub mod table;
 pub mod tick;
 pub mod wide;
+pub mod world;
 
 pub use activation::activation;
 pub use controller::{Controller, ControllerState};
@@ -39,3 +40,4 @@ pub use sense::{Actions, sense_and_decide};
 pub use table::Table;
 pub use tick::{TickContext, Tile, serial_commit, tick};
 pub use wide::Wide;
+pub use world::{World, WorldError};

@@ -71,6 +71,17 @@ impl Tile {
             births: Vec::new(),
         }
     }
+
+    /// Appends the canonical encoding of the tile's state: [`MicroPatch::encode`], then
+    /// [`Organisms::encode`], then `radiation_flux` as a little-endian `i32` raw. The world
+    /// state hash covers these bytes, so the layout is frozen.
+    // shortcut: controller node values are left out, so tiles with equal bytes can still
+    // differ in neural state; encode them when checkpoints have to restore a tile.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        self.patch.encode(out);
+        self.organisms.encode(out);
+        out.extend_from_slice(&self.radiation_flux.to_raw().to_le_bytes());
+    }
 }
 
 /// Phase 1, perturb and geodynamics. Nothing is scheduled yet, so it does nothing.

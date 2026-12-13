@@ -198,3 +198,29 @@ fn a_tile_at_its_maximum_keeps_ticking() {
     }
     assert_eq!(w.tiles[0].organisms.len(), 10);
 }
+
+/// A tile encodes as its patch, then its organisms, then the radiation flux, and nothing
+/// else: the buffers a tick reuses are not state.
+#[test]
+fn tile_encoding_is_patch_then_organisms_then_flux() {
+    let mut world = World::new(1, 8, 3, rules(8, 0));
+    world.tiles[0].radiation_flux = Fx::from_raw(0x0102_0304);
+    let tile = &world.tiles[0];
+    let mut expected = Vec::new();
+    tile.patch.encode(&mut expected);
+    tile.organisms.encode(&mut expected);
+    expected.extend_from_slice(&[0x04, 0x03, 0x02, 0x01]);
+    let mut bytes = Vec::new();
+    tile.encode(&mut bytes);
+    assert_eq!(bytes, expected);
+
+    // A tick with no room to divide fills the grid, the controller state and the actions,
+    // and leaves the encoding alone.
+    let mut full = World::new(1, 3, 3, rules(3, 0));
+    let mut before = Vec::new();
+    full.tiles[0].encode(&mut before);
+    full.step(1);
+    let mut after = Vec::new();
+    full.tiles[0].encode(&mut after);
+    assert_eq!(after, before);
+}
