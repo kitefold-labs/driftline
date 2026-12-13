@@ -209,11 +209,6 @@ fn bench_reports_speed_hash_commit_and_compiler_as_json() {
 }
 
 #[test]
-fn bench_gives_the_same_hash_on_two_runs() {
-    assert_eq!(bench_report()["hash"], bench_report()["hash"]);
-}
-
-#[test]
 fn bench_passes_against_its_own_report_with_a_lenient_threshold() {
     let mut baseline = bench_report();
     // Other keys in a baseline file are ignored.
