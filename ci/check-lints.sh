@@ -2,6 +2,7 @@
 # Proves each determinism gate bites. Every fixture in ci/lint-fixtures/ breaks one
 # rule; it replaces driftline-core's lib.rs in a scratch copy of the workspace, and
 # this script fails unless clippy rejects it with the lint named on its first line.
+# A fixture that names ci/check-no-platform-cfg.sh instead must be rejected by that scan.
 # It also checks that the primitive-integer overflow test fails when overflow-checks is off.
 set -euo pipefail
 
@@ -26,6 +27,18 @@ for fixture in "$root"/ci/lint-fixtures/*.rs; do
         continue
     fi
     cp "$fixture" crates/driftline-core/src/lib.rs
+    if [ "$expect" = "ci/check-no-platform-cfg.sh" ]; then
+        # Exit status 1 is a hit; anything else means the scan passed or could not run.
+        status=0
+        "$root/$expect" "$scratch/crates/driftline-core" >/dev/null || status=$?
+        if [ "$status" -eq 1 ]; then
+            echo "ok   $name: rejected by $expect"
+        else
+            echo "FAIL $name: $expect exited $status, expected 1"
+            failed=1
+        fi
+        continue
+    fi
     if out="$(cargo clippy --quiet -p driftline-core --lib --message-format=json 2>&1)"; then
         echo "FAIL $name: clippy passed, expected $expect"
         failed=1

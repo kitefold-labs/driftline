@@ -533,7 +533,7 @@ In `driftline-bevy`, `PlanetState` (local sandboxes) or the interpolated snapsho
 | 2 | Which PRNG? | **Closed: ChaCha8, one block per organism per tick.** See the measurements below. | Switch `rng::DefaultGen` to `Mix64` if profiling of the whole kernel shows the PRNG above 10% of tick time. |
 | 3 | Is `develop()` expressive enough? | Closed-form composition from expression conditions, validated against clusters. | A richer developmental model, decided after Phase 4 shows what clusters evolve. |
 | 4 | Tile count for the first canonical world? | 162. | 252–642 as core budget allows. |
-| 5 | Is 32-bit range sufficient for every quantity? | Yes, with rules validation. | Widen specific fields to `Wide` if Phase 1 finds a quantity that needs it. |
+| 5 | Is 32-bit range sufficient for every quantity? | Yes for positions, energy and stores, with rules validation. **Still open for per-cell concentrations.** See the range check below. | Widen specific fields to `Wide` if Phase 1 finds a quantity that needs it. |
 | 6 | Are `buffa` and `connectrpc` mature enough for the single endpoint? | Yes, as in v1.5. | Evaluate at the start of Phase 2; the schemas do not depend on the choice. |
 | 7 | Should unrelated cells be able to bond? | Off by default. | On, to allow aggregative multicellularity as a second route. |
 
@@ -553,3 +553,21 @@ ChaCha8 puts each key field and the block counter in its own input word, so dist
 | Mix64 | 9.3 ns | 12.5 ns | 6% |
 
 The budget is the §10 headless target: 1,000 Fast Ticks/s with 5,000 organisms is 200 ns per organism-tick for everything. Switching to `Mix64` would save about 13 ns, or 6% of the budget, at the cost of its 64-bit state bottleneck. The kernel does not exist yet, so the share of real tick time is not measured; the 10% switch condition above is a threshold chosen here, to be checked once Phase 1 has a profile. Switching changes every random output, so it must happen before any state is stored.
+
+### Decision 5: range check
+
+`Fx` holds -32768 to 32767.99998. The §4.1 quantities were checked against the Phase 1 code:
+
+| Quantity | Largest value | What bounds it |
+| :--- | :--- | :--- |
+| Positions | Below 128, the patch side. | The patch size: founders are drawn on the patch and decoding rejects a position off it. `SpatialGrid` allows at most 32768 units across. |
+| Energy and C, N, P stores | `limits.max_energy` and `limits.max_store`, each at most 32767. | Rules validation. Founders are drawn up to the limits and division only halves. A tile's sums are `Wide`, and validation bounds those too. |
+| Concentrations (the six pools of a cell) | **Not bounded.** | Nothing. See below. |
+| Temperature | Not in the Phase 1 code. | It arrives with `MacroTile` in Phase 3 and is not checked here. |
+
+No rule limits what one cell can hold. `Ledger::death` adds an organism's stores to the detritus pools of its cell, and `Ledger::inject` and `MicroPatch::decompose` add to the inorganic pools. With `limits.max_store = 512`, the 64th organism that dies with a full store in one cell, before any of it decomposes, takes the pool past 32767. The addition panics with `Fx add overflow` before anything moves, so matter is never lost silently, but the run stops.
+
+This cannot happen in the tick as it stands, which has no death, injection or decomposition. A seeded world starts each inorganic pool below 4 units, and diffusion at a rate of at most 1/8 never raises a cell above its highest neighbour. It has to be settled before death is added to the tick. The two options:
+
+*   **Widen the six patch fields to `Wide`.** Detritus decomposes into inorganic, so all six fields change, not only detritus. Diffusion and decomposition then need a `Wide` by `Fx` product that uses no 128-bit arithmetic, the canonical encoding changes, and a patch grows from 384 KiB to 768 KiB.
+*   **Keep `Fx` and cap a pool by rule,** with defined behaviour for an amount that does not fit, for example leaving it in a neighbouring cell.

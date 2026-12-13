@@ -52,6 +52,7 @@ cargo build
 cargo test                 # also run with --release: overflow must panic there too
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+ci/check-no-platform-cfg.sh  # fails on a platform-specific cfg in driftline-core
 ci/check-lints.sh          # proves each determinism lint rejects a violation
 ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target and clang; fails on 128-bit arithmetic
 ci/coverage.sh             # runs the tests; fails below 95% line coverage (--html for a report)
@@ -59,7 +60,9 @@ ci/coverage.sh             # runs the tests; fails below 95% line coverage (--ht
 
 `driftline-core` denies float types and arithmetic, platform-dependent libm
 functions, `HashMap`/`HashSet`, wall-clock time and `usize` in type positions by
-lint (`crates/driftline-core/clippy.toml`). Lossy `as` casts are denied
+lint (`crates/driftline-core/clippy.toml`). `ci/check-no-platform-cfg.sh` rejects any
+`cfg` on the target (`target_arch`, `target_os` and the like) in the crate. Lossy `as`
+casts are denied
 workspace-wide, and overflow panics in every profile, including fixed-point
 `Fx`/`Wide` arithmetic. `Fx` and `Wide` round toward zero and use no 128-bit
 arithmetic, so wasm32 stays on native instructions; CI checks the wasm32 build
