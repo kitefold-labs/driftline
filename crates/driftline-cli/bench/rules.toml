@@ -1,0 +1,26 @@
+# Rules of the headless benchmark (design doc section 10): one 128x128 patch holding
+# 5,000 organisms. The tile is full from the start, so the population stays at 5,000.
+# Changing any value changes the state hash in baseline.json.
+
+[limits]
+max_energy = 1024
+max_store = 512
+max_organisms_per_tile = 5000
+
+[chemistry]
+diffusion_rate = 8192
+decomposition_rate = 3277
+e_c = 4
+
+[division]
+min_energy = 8
+min_store = 2
+
+[mutation]
+point_ppm = 2000
+weight_ppm = 5000
+duplication_ppm = 500
+deletion_ppm = 500
+connection_ppm = 1000
+condition_ppm = 200
+max_ppm = 500000

@@ -75,3 +75,19 @@ jobs:
           tool: cargo-llvm-cov@0.9.2
       - name: Line coverage is at least 95%
         run: ci/coverage.sh --summary-only
+
+  bench:
+    name: bench
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p driftline-cli
+      # The baseline's speed was recorded on this runner type; the CPU model is printed
+      # because hosted runners differ, which is why the threshold is wide.
+      - run: grep -m1 'model name' /proc/cpuinfo
+      - name: State hash matches the baseline and speed is within 50% of it
+        run: >
+          target/release/driftline-cli bench crates/driftline-cli/bench/rules.toml
+          --seed 1 --ticks 200
+          --baseline crates/driftline-cli/bench/baseline.json --max-slowdown 50

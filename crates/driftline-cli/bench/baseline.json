@@ -1,0 +1,11 @@
+{
+  "ticks_per_second": 180,
+  "hash": "1a5a1f8f50a570705e5247e2d9fecc91bb3f437638c9a72c6860677d85cf31ff",
+  "seed": 1,
+  "ticks": 200,
+  "organisms": 5000,
+  "runs": 5,
+  "commit": "PENDING",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "runner": "PENDING"
+}

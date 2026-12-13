@@ -16,7 +16,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > Status: **early Phase 1**. The Cargo workspace, lint gates, CI, the `Fx`/`Wide`
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
-> and a four-phase tick with division and mutation exist; the rest of the simulation kernel
+> a four-phase tick with division and mutation, a seeded `World` with a state hash, and the
+> `driftline-cli` `run` and `bench` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
@@ -123,6 +124,41 @@ connection_ppm = 1000       # add a random connection gene
 condition_ppm = 200         # change one gene's expression condition
 max_ppm = 500000            # cap on each rate after flux and repair genes
 ```
+
+## Running and benchmarking a world
+
+`run` builds a world from a seed, runs it and prints its state hash as 64 hex digits.
+The same seed, tick count and rules file give the same hash on every run and platform:
+
+```sh
+cargo run --release -p driftline-cli -- run path/to/rules.toml --seed 1 --ticks 100
+```
+
+- **World:** one tile, a 128x128 patch, with 5,000 founders (`World::new`). The rules file
+  must allow at least 5,000 organisms per tile. Inorganic C, N and P in each cell, the
+  founders' positions, headings and stores, and four founder genomes of 24 random
+  connection genes all come from the seed through the counter-based PRNG.
+- **State hash:** `World::hash` is BLAKE3 over the canonical encoding: the seed, the tick,
+  each tile in `TileId` order (its patch, its organisms and its radiation flux), the
+  genotype table (genome hashes and live counts) and the next entity id. The layout is in
+  `world.rs` and is frozen. Controller node values are not hashed yet.
+- **Stepping:** `World::step` runs `tick` on each tile in turn and then `serial_commit`.
+
+`bench` times the same run five times and prints a JSON report: whole ticks per second of
+the fastest run, the state hash, and the commit and compiler the binary was built from.
+
+```sh
+cargo run --release -p driftline-cli -- bench crates/driftline-cli/bench/rules.toml \
+    --seed 1 --ticks 200 --baseline crates/driftline-cli/bench/baseline.json --max-slowdown 50
+```
+
+With `--baseline FILE` (a saved report) it exits with 1 if the state hash differs from the
+baseline's, or if ticks per second is more than `--max-slowdown` percent (default 50) below
+it. CI runs exactly the command above. `crates/driftline-cli/bench/` holds the benchmark
+rules, in which the tile is full at 5,000 organisms, the baseline with a note of the runner
+it was recorded on, and `profile.md`, which records the measured speed against the design
+target and where the time goes. To record a new baseline after an intended change, run the
+command without `--baseline` on the CI runner type and save its output.
 
 ## Organism storage and the spatial grid
 
