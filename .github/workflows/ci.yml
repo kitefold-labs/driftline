@@ -30,6 +30,8 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: Shell scripts pass shellcheck
         run: shellcheck ci/*.sh
+      - name: No platform-specific code paths in driftline-core
+        run: ci/check-no-platform-cfg.sh
       - name: Each lint rule rejects its violation fixture
         run: ci/check-lints.sh
 
