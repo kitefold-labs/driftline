@@ -6,6 +6,7 @@
 # Only code the harness reaches survives LTO, so every Fx/Wide operation must be called
 # from tests/common/harness.rs to be covered. Rules parsing is deliberately left out:
 # the toml/serde stack uses 128-bit integers, which is fine off the hot path.
+# The harness restores a checkpoint, so zstd is built too: that needs a clang that targets wasm32.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

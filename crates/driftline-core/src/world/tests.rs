@@ -29,33 +29,22 @@ fn hashes_match_committed_values() {
     let mut world = World::new(SEED, &rules(200), 2, 50).unwrap();
     assert_eq!(
         hex(world.hash()),
-        "29565a8d4006778b85d6ec2e3685e76bc14ffe18efd4506eb4c01136e6dd0da3"
+        "be0ddd5dd1e8873a3bbdca1a184f8e02180353569993d41a97fd72c837bb9d6b"
     );
     world.step(3);
     assert_eq!(
         hex(world.hash()),
-        "8e0dda820950857d28e6ea2a7be9a3615872e0e72890d42a234d9f6b254f5dee"
+        "7cfa349161a6b101dc24157991262b36e329dbeb7f0f10d2b6f5af8ef26c992e"
     );
 }
 
-/// The hash is BLAKE3 over exactly the bytes the module docs list, in that order.
+/// The hash is the state hash of the world's `WorldState`.
 #[test]
-fn hash_covers_the_documented_bytes() {
+fn hash_is_the_state_hash_of_the_canonical_encoding() {
     let mut world = World::new(SEED, &rules(200), 2, 50).unwrap();
     world.step(2);
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&SEED.to_le_bytes());
-    bytes.extend_from_slice(&2_u64.to_le_bytes());
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    for tile in &world.tiles {
-        tile.encode(&mut bytes);
-    }
-    bytes.extend_from_slice(&world.genotypes.len().to_le_bytes());
-    for (_, genotype) in world.genotypes.iter() {
-        bytes.extend_from_slice(&genotype.hash);
-        bytes.extend_from_slice(&genotype.live_count.to_le_bytes());
-    }
-    bytes.extend_from_slice(&world.next_entity_id.to_le_bytes());
+    world.state().encode(&mut bytes);
     assert_eq!(world.hash(), *blake3::hash(&bytes).as_bytes());
 }
 
@@ -64,15 +53,15 @@ fn hash_covers_the_documented_bytes() {
 fn a_one_field_change_changes_the_hash() {
     type Change = fn(&mut World);
     let changes: [(&str, Change); 9] = [
-        ("seed", |w| w.seed += 1),
-        ("tick", |w| w.tick += 1),
-        ("next entity id", |w| w.next_entity_id += 1),
-        ("live count", |w| w.genotypes.retain(GenotypeId(0))),
+        ("seed", |w| w.state.seed += 1),
+        ("tick", |w| w.state.tick += 1),
+        ("next entity id", |w| w.state.next_entity_id += 1),
+        ("live count", |w| w.state.genotypes.retain(GenotypeId(0))),
         ("radiation flux", |w| {
-            w.tiles[1].radiation_flux += Fx::from_raw(1);
+            w.state.tiles[1].radiation_flux += Fx::from_raw(1);
         }),
         ("patch cell", |w| {
-            let patch = &mut w.tiles[1].patch;
+            let patch = &mut w.state.tiles[1].patch;
             let old = patch.get(Pool::Detritus, Element::Phosphorus, 127, 127);
             let new = old.unwrap() + Fx::from_raw(1);
             patch
@@ -80,15 +69,15 @@ fn a_one_field_change_changes_the_hash() {
                 .unwrap();
         }),
         ("organism store", |w| {
-            let organisms = &mut w.tiles[0].organisms;
+            let organisms = &mut w.state.tiles[0].organisms;
             let o = organisms.get(49);
             organisms.set_stores(49, o.energy, o.c, o.n, o.p + Fx::from_raw(1));
         }),
         ("organism removed", |w| {
-            w.tiles[1].organisms.commit(&[0], &[]);
+            w.state.tiles[1].organisms.commit(&[0], &[]);
         }),
         ("tile removed", |w| {
-            w.tiles.pop();
+            w.state.tiles.pop();
         }),
     ];
     let base = World::new(SEED, &rules(200), 2, 50).unwrap().hash();
@@ -105,17 +94,22 @@ fn a_one_field_change_changes_the_hash() {
 fn new_world_is_seeded_within_the_rules() {
     let rules = rules(200);
     let world = World::new(SEED, &rules, 3, 50).unwrap();
-    assert_eq!(world.tick, 0);
-    assert_eq!(world.next_entity_id, 150);
-    assert_eq!(world.genotypes.len(), FOUNDER_GENOTYPES);
+    assert_eq!(world.state.tick, 0);
+    assert_eq!(world.state.next_entity_id, 150);
+    assert_eq!(world.state.genotypes.len(), FOUNDER_GENOTYPES);
     // Each tile deals its 50 founders over the four genotypes in turn: 13, 13, 12, 12.
-    let counts: Vec<u32> = world.genotypes.iter().map(|(_, g)| g.live_count).collect();
+    let counts: Vec<u32> = world
+        .state
+        .genotypes
+        .iter()
+        .map(|(_, g)| g.live_count)
+        .collect();
     assert_eq!(counts, [39, 39, 36, 36]);
 
     let side = Fx::from_int(i32::try_from(SIDE).unwrap());
     let (max_energy, max_store) = (Fx::from_int(1024), Fx::from_int(512));
     let mut next_id = 0;
-    for tile in &world.tiles {
+    for tile in &world.state.tiles {
         assert_eq!(tile.organisms.len(), 50);
         assert_eq!(tile.organisms.capacity(), 200);
         for index in 0..50 {
@@ -145,7 +139,10 @@ fn new_world_is_seeded_within_the_rules() {
         tile.encode(&mut bytes);
         bytes
     };
-    assert_ne!(encoded(&world.tiles[0]), encoded(&world.tiles[1]));
+    assert_ne!(
+        encoded(&world.state.tiles[0]),
+        encoded(&world.state.tiles[1])
+    );
 }
 
 /// `step` runs whole ticks: founders divide until the tile is full, children get new ids
@@ -154,16 +151,16 @@ fn new_world_is_seeded_within_the_rules() {
 fn step_divides_until_the_tile_is_full() {
     let mut world = World::new(SEED, &rules(200), 2, 50).unwrap();
     world.step(1);
-    assert_eq!(world.tick, 1);
-    let after_one = world.tiles[0].organisms.len();
+    assert_eq!(world.state.tick, 1);
+    let after_one = world.state.tiles[0].organisms.len();
     assert!(after_one > 50, "{after_one}");
     world.step(7);
-    assert_eq!(world.tick, 8);
-    for tile in &world.tiles {
+    assert_eq!(world.state.tick, 8);
+    for tile in &world.state.tiles {
         assert_eq!(tile.organisms.len(), 200);
     }
-    assert_eq!(world.next_entity_id, 400);
-    assert!(world.genotypes.len() > FOUNDER_GENOTYPES);
+    assert_eq!(world.state.next_entity_id, 400);
+    assert!(world.state.genotypes.len() > FOUNDER_GENOTYPES);
 }
 
 #[test]
@@ -206,7 +203,7 @@ fn a_world_with_no_tiles_or_no_founders_still_steps_and_hashes() {
     let mut sterile = World::new(SEED, &rules(200), 1, 0).unwrap();
     empty.step(2);
     sterile.step(2);
-    assert_eq!(empty.next_entity_id, 0);
-    assert!(sterile.tiles[0].organisms.is_empty());
+    assert_eq!(empty.state.next_entity_id, 0);
+    assert!(sterile.state.tiles[0].organisms.is_empty());
     assert_ne!(empty.hash(), sterile.hash());
 }

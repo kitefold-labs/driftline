@@ -5,6 +5,7 @@
 //! births, deaths or migrants happened. `commit` is the only way rows are added or removed.
 
 use crate::Fx;
+use crate::canon::{CanonError, Reader, Writer};
 use crate::index::idx;
 
 /// One organism as a row: the input form for births and migrants, and what `get` returns.
@@ -156,27 +157,6 @@ impl Organisms {
         self.p[i] = p;
     }
 
-    /// Appends the canonical encoding: a little-endian `u32` organism count, then each
-    /// organism in index order as `id` (`u64`), `genotype` (`u32`), `birth_tick` (`u64`),
-    /// `x`, `y` (`i32` raw), `heading` (`u16`), `energy`, `c`, `n`, `p` (`i32` raw). All
-    /// little-endian, 46 bytes an organism, no padding. The world state hash covers these
-    /// bytes, so the layout is frozen.
-    pub fn encode(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.len().to_le_bytes());
-        for index in 0..self.len() {
-            let o = self.get(index);
-            out.extend_from_slice(&o.id.to_le_bytes());
-            out.extend_from_slice(&o.genotype.to_le_bytes());
-            out.extend_from_slice(&o.birth_tick.to_le_bytes());
-            out.extend_from_slice(&o.x.to_raw().to_le_bytes());
-            out.extend_from_slice(&o.y.to_raw().to_le_bytes());
-            out.extend_from_slice(&o.heading.to_le_bytes());
-            for store in [o.energy, o.c, o.n, o.p] {
-                out.extend_from_slice(&store.to_raw().to_le_bytes());
-            }
-        }
-    }
-
     fn set_row(&mut self, index: u32, o: &Organism) {
         let i = idx(index);
         self.id[i] = o.id;
@@ -295,5 +275,70 @@ impl Organisms {
             self.set_row(to, birth);
         }
         self.generation += 1;
+    }
+}
+
+/// Bytes of one encoded organism: the fields of [`Organism`], in declared order.
+const ROW_BYTES: u32 = 46;
+
+impl Organisms {
+    /// Appends the canonical encoding: a `u32` organism count, then every organism in
+    /// storage order as the fields of [`Organism`] in declared order, little-endian and
+    /// with no padding.
+    ///
+    /// The capacity and the commit count are not written. The capacity is configuration,
+    /// supplied again to [`Organisms::decode`]; the commit count only guards a
+    /// `SpatialGrid` against stale queries.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        let mut w = Writer::new(out);
+        w.u32(self.len());
+        for index in 0..self.len() {
+            let o = self.get(index);
+            w.u64(o.id);
+            w.u32(o.genotype);
+            w.u64(o.birth_tick);
+            w.i32(o.x.to_raw());
+            w.i32(o.y.to_raw());
+            w.u16(o.heading);
+            w.i32(o.energy.to_raw());
+            w.i32(o.c.to_raw());
+            w.i32(o.n.to_raw());
+            w.i32(o.p.to_raw());
+        }
+    }
+
+    /// Reads the canonical encoding into storage with room for `capacity` organisms.
+    /// Never panics on bad input.
+    ///
+    /// # Errors
+    /// If the input is cut short, holds more than `capacity` organisms, or its ids are not
+    /// strictly ascending.
+    pub fn decode(r: &mut Reader<'_>, capacity: u32) -> Result<Self, CanonError> {
+        // Checked against the remaining bytes and the capacity before anything is sized.
+        let count = r.count(ROW_BYTES)?;
+        if count > capacity {
+            return Err(CanonError::Capacity);
+        }
+        let mut organisms = Self::with_capacity(capacity);
+        organisms.resize(count);
+        for index in 0..count {
+            let row = Organism {
+                id: r.u64()?,
+                genotype: r.u32()?,
+                birth_tick: r.u64()?,
+                x: Fx::from_raw(r.i32()?),
+                y: Fx::from_raw(r.i32()?),
+                heading: r.u16()?,
+                energy: Fx::from_raw(r.i32()?),
+                c: Fx::from_raw(r.i32()?),
+                n: Fx::from_raw(r.i32()?),
+                p: Fx::from_raw(r.i32()?),
+            };
+            organisms.set_row(index, &row);
+        }
+        if !organisms.id.windows(2).all(|w| w[0] < w[1]) {
+            return Err(CanonError::OrganismIds);
+        }
+        Ok(organisms)
     }
 }

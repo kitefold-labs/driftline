@@ -36,7 +36,7 @@ Two things make the real gap wider than these numbers show:
   the tile would only fill up. The resolve phase and the serial commit therefore find no
   room and do nothing, and no random numbers are drawn. For the same reason the state does
   not change from tick to tick here, apart from the tick counter and the controller node
-  values, which are not hashed.
+  values.
 
 ## Where the time goes
 
