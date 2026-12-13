@@ -13,9 +13,10 @@ Design doc section 10: at least **1,000 Fast Ticks/s** natively on one core for 
 | Where | Ticks/s | ns per organism-tick |
 |---|---|---|
 | AMD Ryzen 9 9950X3D, one thread, rustc 1.100.1, release profile | 180 to 224 | 890 to 1,110 |
-| GitHub Actions `ubuntu-latest` (x86_64) | see `baseline.json` | |
+| GitHub Actions `ubuntu-latest` (AMD EPYC 9V74), one CI run, recorded in `baseline.json` | 144 | 1,390 |
 
-The kernel runs at about a fifth of the target on the faster machine. The local figures
+The kernel runs at about a fifth of the target on the faster machine and a seventh on the
+CI runner. The local figures
 are ten runs of the command below, each the best of five; the machine was shared and
 busy (load average about 60 on 32 threads), so they are a lower bound for that CPU, and
 the spread is the noise.

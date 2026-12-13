@@ -1,11 +1,11 @@
 {
-  "ticks_per_second": 180,
+  "ticks_per_second": 144,
   "hash": "1a5a1f8f50a570705e5247e2d9fecc91bb3f437638c9a72c6860677d85cf31ff",
   "seed": 1,
   "ticks": 200,
   "organisms": 5000,
   "runs": 5,
-  "commit": "PENDING",
+  "commit": "b8045cabbb70d97852aae0ed3c7156565a7af939",
   "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
-  "runner": "PENDING"
+  "runner": "GitHub Actions ubuntu-latest (image ubuntu-26.04, x86_64, AMD EPYC 9V74). commit is the pull request merge commit the CI job built."
 }
