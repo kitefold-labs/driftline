@@ -43,4 +43,4 @@ pub use sense::{Actions, sense_and_decide};
 pub use table::Table;
 pub use tick::{TickContext, Tile, serial_commit, tick};
 pub use wide::Wide;
-pub use world::WorldState;
+pub use world::{World, WorldError, WorldState};

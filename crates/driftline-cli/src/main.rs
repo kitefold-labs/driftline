@@ -1,36 +1,272 @@
-//! Driftline server and headless runner. For now it only validates rules files.
+//! Driftline server and headless runner. For now it validates rules files, runs a seeded
+//! world to its state hash, and benchmarks that run against a recorded baseline.
 
+use std::fmt::Write;
 use std::process::ExitCode;
+use std::time::Instant;
 
+use driftline_core::World;
 use driftline_core::rules::Rules;
+use serde::{Deserialize, Serialize};
+
+const USAGE: &str = "\
+usage: driftline-cli validate-rules <rules.toml>
+       driftline-cli run <rules.toml> --seed N --ticks N
+       driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]";
+
+/// Tiles in the world `run` and `bench` build: one 128x128 patch.
+// shortcut: the world's shape is fixed, so a rules file must allow 5,000 organisms per
+// tile; add options for the shape when a run needs another one.
+const TILES: u16 = 1;
+/// Founders on that tile: the headless benchmark's population (design doc section 10).
+const ORGANISMS: u32 = 5_000;
+/// Timed runs per `bench`; the fastest counts, which filters out scheduling noise.
+const BENCH_RUNS: u32 = 5;
+/// `--max-slowdown` when it is not given. Wide, because shared CI runners are noisy.
+const DEFAULT_MAX_SLOWDOWN: u64 = 50;
+
+/// Why a command did not succeed, and so its exit code.
+enum Failure {
+    /// The arguments are wrong: exit code 2, with the usage text.
+    Usage(String),
+    /// The command ran and failed: exit code 1.
+    Failed(String),
+}
+
+/// What `bench` prints. A saved copy is a baseline for `--baseline`.
+#[derive(Serialize)]
+struct Report<'a> {
+    /// Whole ticks per second of the fastest run.
+    ticks_per_second: u64,
+    /// The final state hash, in hex.
+    hash: String,
+    seed: u64,
+    ticks: u64,
+    organisms: u32,
+    runs: u32,
+    /// The commit and compiler the binary was built from.
+    commit: &'a str,
+    rustc: &'a str,
+}
+
+/// The fields `bench` reads from a baseline file. Any others, such as a note on the
+/// machine it was recorded on, are ignored.
+#[derive(Deserialize)]
+struct Baseline {
+    ticks_per_second: u64,
+    hash: String,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [command, path] = args.as_slice() else {
-        eprintln!("usage: driftline-cli validate-rules <rules.toml>");
-        return ExitCode::from(2);
-    };
-    if command != "validate-rules" {
-        eprintln!("unknown command `{command}`");
-        eprintln!("usage: driftline-cli validate-rules <rules.toml>");
-        return ExitCode::from(2);
-    }
-
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("error: cannot read {path}: {e}");
-            return ExitCode::FAILURE;
+    match dispatch(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Failure::Usage(message)) => {
+            if !message.is_empty() {
+                eprintln!("{message}");
+            }
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
         }
-    };
-    match text.parse::<Rules>() {
-        Ok(_) => {
-            println!("{path}: ok");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("error: {path}: {e}");
+        Err(Failure::Failed(message)) => {
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn dispatch(args: &[String]) -> Result<(), Failure> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(Failure::Usage(String::new()));
+    };
+    if !["validate-rules", "run", "bench"].contains(&command.as_str()) {
+        return Err(Failure::Usage(format!("unknown command `{command}`")));
+    }
+    let Some((path, options)) = rest.split_first() else {
+        return Err(Failure::Usage(String::new()));
+    };
+    if command == "validate-rules" {
+        if !options.is_empty() {
+            return Err(Failure::Usage(String::new()));
+        }
+        load_rules(path)?;
+        println!("{path}: ok");
+        return Ok(());
+    }
+
+    let mut options = Options::parse(options).map_err(Failure::Usage)?;
+    let seed = options.required("--seed").map_err(Failure::Usage)?;
+    let ticks = options.required("--ticks").map_err(Failure::Usage)?;
+    if command == "run" {
+        options.finish().map_err(Failure::Usage)?;
+        let rules = load_rules(path)?;
+        println!("{}", hex(&simulate(path, &rules, seed, ticks)?.0));
+        return Ok(());
+    }
+
+    let baseline = options.take("--baseline").map_err(Failure::Usage)?;
+    let max_slowdown = options.number("--max-slowdown").map_err(Failure::Usage)?;
+    options.finish().map_err(Failure::Usage)?;
+    if ticks == 0 {
+        return Err(Failure::Usage(
+            "--ticks must be at least 1 for bench".into(),
+        ));
+    }
+    if max_slowdown.is_some() && baseline.is_none() {
+        return Err(Failure::Usage("--max-slowdown needs --baseline".into()));
+    }
+    let max_slowdown = max_slowdown.unwrap_or(DEFAULT_MAX_SLOWDOWN);
+    if max_slowdown > 100 {
+        return Err(Failure::Usage("--max-slowdown must be 0 to 100".into()));
+    }
+    let rules = load_rules(path)?;
+    let baseline = baseline.map(load_baseline).transpose()?;
+    bench(path, &rules, seed, ticks, baseline.as_ref(), max_slowdown)
+}
+
+/// The `--name value` pairs after the rules file. Each `take` removes one, so whatever is
+/// left at `finish` is an option the command does not have.
+struct Options<'a>(Vec<(&'a str, &'a str)>);
+
+impl<'a> Options<'a> {
+    fn parse(args: &'a [String]) -> Result<Self, String> {
+        args.chunks(2)
+            .map(|pair| match pair {
+                [name, value] if name.starts_with("--") => Ok((name.as_str(), value.as_str())),
+                [name] if name.starts_with("--") => Err(format!("{name} needs a value")),
+                _ => Err(format!("unexpected argument `{}`", pair[0])),
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    /// The value of `name`, if it was given.
+    fn take(&mut self, name: &str) -> Result<Option<&'a str>, String> {
+        let Some(at) = self.0.iter().position(|(n, _)| *n == name) else {
+            return Ok(None);
+        };
+        let (_, value) = self.0.remove(at);
+        if self.0.iter().any(|(n, _)| *n == name) {
+            return Err(format!("{name} is given twice"));
+        }
+        Ok(Some(value))
+    }
+
+    /// The value of `name` as a whole number, if it was given.
+    fn number(&mut self, name: &str) -> Result<Option<u64>, String> {
+        self.take(name)?
+            .map(|value| {
+                value.parse().map_err(|_| {
+                    format!(
+                        "{name} must be a whole number from 0 to {}, not `{value}`",
+                        u64::MAX
+                    )
+                })
+            })
+            .transpose()
+    }
+
+    fn required(&mut self, name: &str) -> Result<u64, String> {
+        self.number(name)?
+            .ok_or_else(|| format!("{name} is required"))
+    }
+
+    fn finish(self) -> Result<(), String> {
+        match self.0.first() {
+            Some((name, _)) => Err(format!("unknown option `{name}`")),
+            None => Ok(()),
+        }
+    }
+}
+
+fn load_rules(path: &str) -> Result<Rules, Failure> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Failure::Failed(format!("cannot read {path}: {e}")))?;
+    text.parse()
+        .map_err(|e| Failure::Failed(format!("{path}: {e}")))
+}
+
+fn load_baseline(path: &str) -> Result<Baseline, Failure> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Failure::Failed(format!("cannot read {path}: {e}")))?;
+    serde_json::from_str(&text).map_err(|e| Failure::Failed(format!("{path}: {e}")))
+}
+
+/// Builds the world from `seed`, runs `ticks` ticks and returns the state hash and the
+/// nanoseconds the ticks took. Building the world is not timed.
+fn simulate(path: &str, rules: &Rules, seed: u64, ticks: u64) -> Result<([u8; 32], u128), Failure> {
+    let mut world = World::new(seed, rules, TILES, ORGANISMS)
+        .map_err(|e| Failure::Failed(format!("{path}: {e}")))?;
+    let start = Instant::now();
+    world.step(ticks);
+    let nanos = start.elapsed().as_nanos();
+    Ok((world.hash(), nanos))
+}
+
+fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().fold(String::new(), |mut hex, byte| {
+        // Writing to a `String` cannot fail.
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
+}
+
+/// Runs the benchmark, prints its report as JSON, and fails if the state hash differs
+/// from the baseline's or the speed is more than `max_slowdown` percent below it.
+fn bench(
+    path: &str,
+    rules: &Rules,
+    seed: u64,
+    ticks: u64,
+    baseline: Option<&Baseline>,
+    max_slowdown: u64,
+) -> Result<(), Failure> {
+    let (hash, mut best) = simulate(path, rules, seed, ticks)?;
+    for run in 2..=BENCH_RUNS {
+        let (again, nanos) = simulate(path, rules, seed, ticks)?;
+        if again != hash {
+            return Err(Failure::Failed(format!(
+                "run {run} ended at state hash {}, run 1 at {}: the simulation is not \
+                 reproducible",
+                hex(&again),
+                hex(&hash)
+            )));
+        }
+        best = best.min(nanos);
+    }
+    // A run too short for the clock to measure counts as one nanosecond.
+    let per_second = u128::from(ticks) * 1_000_000_000 / best.max(1);
+    let report = Report {
+        ticks_per_second: u64::try_from(per_second).unwrap_or(u64::MAX),
+        hash: hex(&hash),
+        seed,
+        ticks,
+        organisms: ORGANISMS,
+        runs: BENCH_RUNS,
+        commit: env!("DRIFTLINE_COMMIT"),
+        rustc: env!("DRIFTLINE_RUSTC"),
+    };
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| Failure::Failed(format!("cannot write the report: {e}")))?;
+    println!("{json}");
+
+    let Some(baseline) = baseline else {
+        return Ok(());
+    };
+    if report.hash != baseline.hash {
+        return Err(Failure::Failed(format!(
+            "state hash {} differs from the baseline's {}: the simulation changed, or the \
+             baseline was recorded with another seed, tick count or rules file",
+            report.hash, baseline.hash
+        )));
+    }
+    // Compared as products, so no fraction is rounded away.
+    let floor = u128::from(baseline.ticks_per_second) * u128::from(100 - max_slowdown);
+    if u128::from(report.ticks_per_second) * 100 < floor {
+        return Err(Failure::Failed(format!(
+            "{} ticks/s is more than {max_slowdown}% below the baseline's {} ticks/s",
+            report.ticks_per_second, baseline.ticks_per_second
+        )));
+    }
+    Ok(())
 }

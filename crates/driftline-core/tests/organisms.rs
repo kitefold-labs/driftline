@@ -220,3 +220,55 @@ fn a_dead_index_past_the_end_is_rejected() {
 fn growing_past_the_capacity_is_rejected() {
     storage(3, &[1, 2, 3]).commit(&[0], &orgs(&[4, 5]));
 }
+
+/// The canonical encoding is a `u32` count, then 46 bytes an organism: every field
+/// little-endian, in declared order, with no padding.
+#[test]
+fn encode_writes_count_then_each_row_in_field_order() {
+    let rows = [
+        Organism {
+            id: 0x0102_0304_0506_0708,
+            genotype: 0x1112_1314,
+            birth_tick: 0x2122_2324_2526_2728,
+            x: Fx::from_raw(0x3132_3334),
+            y: Fx::from_raw(0x4142_4344),
+            heading: 0x5152,
+            energy: Fx::from_raw(0x6162_6364),
+            c: Fx::from_raw(0x7172_7374),
+            n: Fx::from_raw(-2),
+            p: Fx::from_raw(0x0A0B_0C0D),
+        },
+        Organism {
+            id: 0x0102_0304_0506_0709,
+            ..org(9)
+        },
+    ];
+    let mut organisms = Organisms::with_capacity(4);
+    organisms.commit(&[], &rows);
+    // Appended after what is already there.
+    let mut bytes = vec![0xEE];
+    organisms.encode(&mut bytes);
+
+    assert_eq!(bytes.len(), 1 + 4 + 2 * 46);
+    assert_eq!(bytes[..5], [0xEE, 2, 0, 0, 0]);
+    #[rustfmt::skip]
+    let first = [
+        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // id
+        0x14, 0x13, 0x12, 0x11,                         // genotype
+        0x28, 0x27, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, // birth tick
+        0x34, 0x33, 0x32, 0x31,                         // x
+        0x44, 0x43, 0x42, 0x41,                         // y
+        0x52, 0x51,                                     // heading
+        0x64, 0x63, 0x62, 0x61,                         // energy
+        0x74, 0x73, 0x72, 0x71,                         // c
+        0xFE, 0xFF, 0xFF, 0xFF,                         // n
+        0x0D, 0x0C, 0x0B, 0x0A,                         // p
+    ];
+    assert_eq!(bytes[5..51], first);
+    // The second row starts right after the first, with its id.
+    assert_eq!(bytes[51..59], 0x0102_0304_0506_0709_u64.to_le_bytes());
+
+    let mut empty = Vec::new();
+    Organisms::with_capacity(4).encode(&mut empty);
+    assert_eq!(empty, [0, 0, 0, 0]);
+}
