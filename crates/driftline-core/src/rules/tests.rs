@@ -27,7 +27,7 @@ const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms
      [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
      [division]\nmin_energy = 8\nmin_store = 2\n\
      [mutation]\npoint_ppm = 2000\nweight_ppm = 5000\nduplication_ppm = 500\n\
-     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n";
+     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n[speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
 
 #[test]
 fn valid_file_loads() {
@@ -333,9 +333,9 @@ fn division_and_mutation_sections_load() {
     );
 }
 
-/// Every key of the two sections, with its value in `VALID` and its maximum. The division
+/// Every key of the three sections, with its value in `VALID` and its maximum. The division
 /// thresholds are bounded by `VALID`'s `max_energy` and `max_store`.
-const DIVISION_AND_MUTATION_KEYS: [(&str, &str, i64, i64); 9] = [
+const DIVISION_AND_MUTATION_KEYS: [(&str, &str, i64, i64); 11] = [
     ("division", "min_energy", 8, 1024),
     ("division", "min_store", 2, 512),
     ("mutation", "point_ppm", 2000, 1_000_000),
@@ -345,6 +345,8 @@ const DIVISION_AND_MUTATION_KEYS: [(&str, &str, i64, i64); 9] = [
     ("mutation", "connection_ppm", 1000, 1_000_000),
     ("mutation", "condition_ppm", 200, 1_000_000),
     ("mutation", "max_ppm", 500_000, 1_000_000),
+    ("speciation", "tau_speciation", 16_384, 131_072),
+    ("speciation", "unshared_take_ppm", 500_000, 1_000_000),
 ];
 
 #[test]
@@ -374,7 +376,7 @@ fn division_and_mutation_values_out_of_range_are_rejected_and_named() {
 
 #[test]
 fn unknown_division_and_mutation_keys_are_rejected_and_named() {
-    for section in ["[division]\n", "[mutation]\n"] {
+    for section in ["[division]\n", "[mutation]\n", "[speciation]\n"] {
         let text = VALID.replace(section, &format!("{section}min_enrgy = 1\n"));
         let err = text.parse::<Rules>().unwrap_err();
         assert!(matches!(err, RulesError::Parse(_)), "{err:?}");
@@ -403,6 +405,29 @@ fn missing_mutation_section_is_rejected() {
     let err = text.parse::<Rules>().unwrap_err();
     assert!(
         err.to_string().contains("missing field `mutation`"),
+        "{err}"
+    );
+}
+
+#[test]
+fn speciation_loads_and_gives_tau_as_an_fx() {
+    let rules: Rules = VALID.parse().unwrap();
+    assert_eq!(
+        rules.speciation,
+        Speciation {
+            tau_speciation: 16_384,
+            unshared_take_ppm: 500_000
+        }
+    );
+    assert_eq!(rules.speciation.tau(), Fx::from_raw(16_384));
+}
+
+#[test]
+fn missing_speciation_section_is_rejected() {
+    let text = VALID.split("[speciation]").next().unwrap();
+    let err = text.parse::<Rules>().unwrap_err();
+    assert!(
+        err.to_string().contains("missing field `speciation`"),
         "{err}"
     );
 }

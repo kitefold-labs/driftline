@@ -12,7 +12,7 @@ fn rules(max_per_tile: u32, ppm: u32) -> Rules {
          [chemistry]\ndiffusion_rate = 0\ndecomposition_rate = 0\ne_c = 4\n\
          [division]\nmin_energy = 8\nmin_store = 2\n\
          [mutation]\npoint_ppm = {ppm}\nweight_ppm = {ppm}\nduplication_ppm = {ppm}\n\
-         deletion_ppm = {ppm}\nconnection_ppm = {ppm}\ncondition_ppm = {ppm}\nmax_ppm = 1000000\n"
+         deletion_ppm = {ppm}\nconnection_ppm = {ppm}\ncondition_ppm = {ppm}\nmax_ppm = 1000000\n[speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n"
     )
     .parse()
     .unwrap()

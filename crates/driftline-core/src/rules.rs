@@ -25,6 +25,8 @@ pub struct Rules {
     pub division: Division,
     /// Mutation rates at replication.
     pub mutation: Mutation,
+    /// Species and crossover thresholds.
+    pub speciation: Speciation,
 }
 
 /// Configured maxima, in whole units.
@@ -84,6 +86,43 @@ pub struct Mutation {
     pub condition_ppm: i64,
     /// Cap on each operator's rate after the radiation flux and repair genes are applied.
     pub max_ppm: i64,
+}
+
+/// Species and crossover (design doc section 4.3).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Speciation {
+    /// Genetic-distance threshold, as raw `Fx` bits, 0 to 131072 (2, the largest distance).
+    /// Mating needs a distance below it, and a genotype farther than it from its species'
+    /// representative founds a new species.
+    pub tau_speciation: i64,
+    /// Probability, in parts per million, that crossover keeps one of the fitter parent's
+    /// unshared genes.
+    pub unshared_take_ppm: i64,
+}
+
+impl Speciation {
+    /// The species threshold as an `Fx`.
+    ///
+    /// # Panics
+    /// If the rules were not validated.
+    #[must_use]
+    pub fn tau(&self) -> Fx {
+        Fx::from_raw(i32::try_from(self.tau_speciation).expect("validated tau fits Fx"))
+    }
+
+    fn validate(&self) -> Result<(), RulesError> {
+        in_range(
+            "speciation.tau_speciation",
+            self.tau_speciation,
+            i64::from(Fx::ONE.to_raw()) * 2,
+        )?;
+        in_range(
+            "speciation.unshared_take_ppm",
+            self.unshared_take_ppm,
+            i64::from(PPM),
+        )
+    }
 }
 
 /// Why a rules file was rejected.
@@ -155,6 +194,7 @@ impl FromStr for Rules {
         rules.chemistry.validate()?;
         rules.division.validate(&rules.limits)?;
         rules.mutation.validate()?;
+        rules.speciation.validate()?;
         rules.validate_carbon_energy()?;
         Ok(rules)
     }

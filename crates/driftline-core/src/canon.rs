@@ -26,6 +26,8 @@ pub enum CanonError {
     Genome(GenomeError),
     /// Two genotype entries hold the same genome.
     DuplicateGenome,
+    /// The species are inconsistent with the genotype entries.
+    Species,
     /// A chemical patch failed to decode.
     Patch(micro::DecodeError),
     /// Organism ids are not strictly ascending within a tile, or repeat across tiles.
@@ -57,6 +59,7 @@ impl fmt::Display for CanonError {
             Self::Version(v) => write!(f, "unsupported schema version {v}"),
             Self::Genome(e) => write!(f, "invalid genome: {e}"),
             Self::DuplicateGenome => write!(f, "two genotypes hold the same genome"),
+            Self::Species => write!(f, "species and representatives are inconsistent"),
             Self::Patch(e) => write!(f, "invalid patch: {e}"),
             Self::OrganismIds => write!(f, "organism ids are unsorted or repeated"),
             Self::Capacity => write!(f, "more tiles or organisms than allowed"),

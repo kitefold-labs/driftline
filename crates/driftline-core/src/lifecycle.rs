@@ -8,7 +8,7 @@
 
 use crate::Fx;
 use crate::genome::Genome;
-use crate::genotypes::{GenotypeId, GenotypeTable};
+use crate::genotypes::{GenotypeId, GenotypeTable, SpeciesId};
 use crate::index::idx;
 use crate::mutation::{expressed_repair_genes, mutate};
 use crate::organisms::{Organism, Organisms};
@@ -41,6 +41,8 @@ pub struct NewGenotype<'a> {
     pub hash: &'a [u8; 32],
     /// The genome. Copy it to keep it past the call.
     pub genome: &'a Genome,
+    /// The child's species, so an observer needs no table access to know it.
+    pub species: SpeciesId,
 }
 
 /// One applied birth, as [`commit_births_with`] reports it.
@@ -58,6 +60,9 @@ pub struct BirthRecord<'a> {
     pub is_new: bool,
     /// The new genotype; `Some` exactly when `is_new`.
     pub born: Option<NewGenotype<'a>>,
+    /// The species this birth founded. When `Some`, `born` is `Some` and its `species` is
+    /// the same value.
+    pub founded: Option<SpeciesId>,
 }
 
 /// A whole-unit rules threshold as an `Fx`.
@@ -160,7 +165,8 @@ pub fn resolve(
 /// For each row the parent gives up the child's share of its stores, and the child gets
 /// the next `EntityId` from `next_entity_id` and its genotype: a changed genome is interned,
 /// an unchanged one adds to the parent's live count, so a genotype is recorded only when
-/// replication changed the genome. The children are then merged into `organisms`.
+/// replication changed the genome. A new genotype takes the parent's species unless it is
+/// too far from that species' representative ([`GenotypeTable::intern_child`]). The children are then merged into `organisms`.
 ///
 /// Call it for each tile in `TileId` order, with nothing else running: ids then depend only
 /// on tile order and parent order. `next_entity_id` must be above every id in use, which
@@ -227,12 +233,13 @@ pub fn commit_births_with(
                 parent.p - child.p,
             );
             let parent_genotype = GenotypeId(parent.genotype);
-            let (genotype, is_new) = if let Some(genome) = birth.genome {
+            let (genotype, is_new, founded) = if let Some(genome) = birth.genome {
                 let before = genotypes.len();
-                (genotypes.intern(genome), genotypes.len() > before)
+                let (id, founded) = genotypes.intern_child(genome, parent_genotype);
+                (id, genotypes.len() > before, founded)
             } else {
                 genotypes.retain(parent_genotype);
-                (parent_genotype, false)
+                (parent_genotype, false, None)
             };
             observe(&BirthRecord {
                 tile,
@@ -246,7 +253,9 @@ pub fn commit_births_with(
                     .map(|g| NewGenotype {
                         hash: &g.hash,
                         genome: &g.genome,
+                        species: g.species,
                     }),
+                founded,
             });
             let id = *next_entity_id;
             *next_entity_id += 1;

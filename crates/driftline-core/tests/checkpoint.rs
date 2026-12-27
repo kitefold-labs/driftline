@@ -7,7 +7,7 @@ use driftline_core::controller::node;
 use driftline_core::genome::GenomeError;
 use driftline_core::index::idx;
 use driftline_core::micro::{self, Element, Pool};
-use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules};
+use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules, Speciation};
 use driftline_core::{
     CanonError, Condition, Fx, Gene, Genome, GenotypeId, GenotypeTable, HomologyId, Organism,
     TickContext, Tile, WorldState, serial_commit, tick,
@@ -46,6 +46,10 @@ fn rules() -> Rules {
             connection_ppm: 150_000,
             condition_ppm: 50_000,
             max_ppm: 600_000,
+        },
+        speciation: Speciation {
+            tau_speciation: 16_384,
+            unshared_take_ppm: 500_000,
         },
     }
 }
@@ -198,7 +202,7 @@ fn org(id: u64) -> Organism {
 }
 
 #[test]
-fn an_empty_world_is_its_header_and_two_zero_counts() {
+fn an_empty_world_is_its_header_and_three_zero_counts() {
     let world = WorldState {
         tick: 0x0102,
         seed: 0x0304,
@@ -207,11 +211,12 @@ fn an_empty_world_is_its_header_and_two_zero_counts() {
         tiles: vec![],
     };
     let mut want = b"DRFT".to_vec();
-    want.extend([1, 0, 0, 0]);
+    want.extend([2, 0, 0, 0]);
     want.extend([2, 1, 0, 0, 0, 0, 0, 0]);
     want.extend([4, 3, 0, 0, 0, 0, 0, 0]);
     want.extend([6, 5, 0, 0, 0, 0, 0, 0]);
-    want.extend([0; 8]);
+    // The entry count, the species count and the tile count.
+    want.extend([0; 12]);
     assert_eq!(encoded(&world), want);
 }
 
@@ -232,15 +237,17 @@ fn a_tile_is_laid_out_field_by_field_with_no_padding() {
     world.tiles[0].radiation_flux = Fx::from_raw(0x0A0B_0C0D);
     let bytes = encoded(&world);
 
-    // Header 32, then the table: one entry with live count 1 and an empty genome.
+    // Header 32, then the table: one entry with live count 1, species 0 and an empty
+    // genome, then one species whose representative is genotype 0.
     assert_eq!(
-        bytes[32..48],
-        [1, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]
+        bytes[32..52],
+        [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]
     );
+    assert_eq!(bytes[52..60], [1, 0, 0, 0, 0, 0, 0, 0]);
     // One tile: its flux, then one organism.
-    assert_eq!(bytes[48..52], [1, 0, 0, 0]);
-    assert_eq!(bytes[52..56], [0x0D, 0x0C, 0x0B, 0x0A]);
-    assert_eq!(bytes[56..60], [1, 0, 0, 0]);
+    assert_eq!(bytes[60..64], [1, 0, 0, 0]);
+    assert_eq!(bytes[64..68], [0x0D, 0x0C, 0x0B, 0x0A]);
+    assert_eq!(bytes[68..72], [1, 0, 0, 0]);
     let mut row = vec![1, 2, 3, 4, 5, 6, 7, 8];
     row.extend([0, 0, 0, 0]);
     row.extend([0x11, 0, 0, 0, 0, 0, 0, 0]);
@@ -249,12 +256,12 @@ fn a_tile_is_laid_out_field_by_field_with_no_padding() {
     row.extend([0xFF, 0xFF, 0xFF, 0xFF]);
     row.extend([5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0]);
     assert_eq!(row.len(), 46);
-    assert_eq!(bytes[60..106], row[..]);
+    assert_eq!(bytes[72..118], row[..]);
     // 64 node values, all zero before the first tick, then the patch to the end.
-    assert_eq!(bytes[106..362], [0; 256]);
-    assert_eq!(bytes.len(), idx(362 + PATCH_BYTES));
+    assert_eq!(bytes[118..374], [0; 256]);
+    assert_eq!(bytes.len(), idx(374 + PATCH_BYTES));
     let patch_len = PATCH_BYTES - 4;
-    assert_eq!(bytes[362..366], patch_len.to_le_bytes());
+    assert_eq!(bytes[374..378], patch_len.to_le_bytes());
 }
 
 #[test]
@@ -303,7 +310,7 @@ fn a_checkpoint_restores_to_a_state_with_the_same_hash() {
 /// to simulation behaviour. wasm32 is covered through `EXPECTED_CHECKSUM` in
 /// `tests/determinism.rs`, which folds a state hash too.
 const EXPECTED_STATE_HASH: &str =
-    "0dd58f920c95706e0aeec00527a626f9e2448363b7137ccf4182f75ec00fe2b9";
+    "a12e5ec79ba0ceaf7d53a22b4f817a8eb815f6a4c4081417389c595e0fb31dab";
 
 #[test]
 fn state_hash_matches_committed_value() {
@@ -395,8 +402,8 @@ fn a_bad_header_or_length_is_rejected() {
     assert_eq!(decode(&bad).unwrap_err(), CanonError::Magic);
 
     let mut bad = bytes.clone();
-    bad[4] = 2;
-    assert_eq!(decode(&bad).unwrap_err(), CanonError::Version(2));
+    bad[4] = 1;
+    assert_eq!(decode(&bad).unwrap_err(), CanonError::Version(1));
 
     let mut bad = bytes.clone();
     bad.push(0);
@@ -410,7 +417,7 @@ fn a_bad_header_or_length_is_rejected() {
 
     // A forged organism count: far more rows than the remaining bytes could hold.
     let mut bad = bytes.clone();
-    bad[56..60].copy_from_slice(&u32::MAX.to_le_bytes());
+    bad[68..72].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(decode(&bad).unwrap_err(), CanonError::Truncated);
     // A forged genotype count.
     let mut bad = bytes.clone();
@@ -435,12 +442,12 @@ fn more_than_the_caller_allows_is_rejected() {
 #[test]
 fn unsorted_or_repeated_organism_ids_are_rejected() {
     let bytes = encoded(&tiny(&[&[org(1), org(2)]]));
-    // The first organism's id is at 60: after the header, a one-entry table, the tile
-    // count, the flux and the organism count.
-    assert_eq!(bytes[60..68], 1_u64.to_le_bytes());
+    // The first organism's id is at 72: after the header, a one-entry table with one
+    // species, the tile count, the flux and the organism count.
+    assert_eq!(bytes[72..80], 1_u64.to_le_bytes());
     for id in [2_u64, 9] {
         let mut bad = bytes.clone();
-        bad[60..68].copy_from_slice(&id.to_le_bytes());
+        bad[72..80].copy_from_slice(&id.to_le_bytes());
         assert_eq!(decode(&bad).unwrap_err(), CanonError::OrganismIds, "{id}");
     }
     // The same id in two tiles.
@@ -495,7 +502,8 @@ fn state_the_tick_would_panic_on_is_rejected() {
 
 #[test]
 fn a_bad_genome_table_or_patch_is_rejected() {
-    // A world with no tiles and a table of `entries`, each `(live count, genome bytes)`.
+    // A world with no tiles and a table of `entries`, each `(live count, genome bytes)`,
+    // all of species 0 when there are any, with entry 0 as that species' representative.
     let table = |entries: &[(u32, &[u8])]| {
         let mut out = encoded(&tiny(&[]));
         out.truncate(32);
@@ -503,7 +511,12 @@ fn a_bad_genome_table_or_patch_is_rejected() {
         w.u32(u32::try_from(entries.len()).unwrap());
         for (live_count, genome) in entries {
             w.u32(*live_count);
+            w.u32(0);
             w.bytes(genome);
+        }
+        w.u32(u32::from(!entries.is_empty()));
+        if !entries.is_empty() {
+            w.u32(0);
         }
         w.u32(0);
         out

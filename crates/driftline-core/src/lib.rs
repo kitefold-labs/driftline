@@ -31,8 +31,10 @@ pub use canon::CanonError;
 pub use controller::{Controller, ControllerState};
 pub use fx::Fx;
 pub use gene::{Condition, Gene, GeneError, GeneKind, HomologyId};
-pub use genome::{Genome, GenomeError};
-pub use genotypes::{Genotype, GenotypeId, GenotypeTable};
+pub use genome::{
+    CROSSOVER_SALT, Genome, GenomeError, MateError, Side, crossover, genetic_distance, mate,
+};
+pub use genotypes::{Genotype, GenotypeId, GenotypeTable, SpeciesId};
 pub use grid::SpatialGrid;
 pub use ledger::{Flux, Ledger, Reservoir, Reservoirs};
 pub use lifecycle::{

@@ -52,15 +52,16 @@ fn created_events_are_emitted_for_founders_then_births_with_real_hashes() {
         .tree()
         .events()
         .iter()
-        .map(|e| match e {
+        .filter_map(|e| match e {
             SimEvent::GenotypeCreated {
                 tick,
                 genotype,
                 hash,
                 parent_a,
                 ..
-            } => (*tick, *genotype, *hash, *parent_a),
-            other => panic!("only creations are emitted by a run: {other:?}"),
+            } => Some((*tick, *genotype, *hash, *parent_a)),
+            SimEvent::SpeciesFounded { .. } => None,
+            other => panic!("only creations and species are emitted by a run: {other:?}"),
         })
         .collect();
     assert_eq!(created.len(), usize::try_from(table.len()).expect("fits"));

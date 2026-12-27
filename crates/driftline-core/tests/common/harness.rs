@@ -15,7 +15,7 @@
 use driftline_core::index::idx;
 use driftline_core::micro::{Element, Pool, SIDE};
 use driftline_core::rng::{BlockFn, ChaCha8, Draws, Key, Mix64};
-use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules};
+use driftline_core::rules::{Chemistry, Division, Limits, Mutation, Rules, Speciation};
 use driftline_core::{
     Actions, Condition, ControllerState, Fx, Gene, GeneKind, Genome, GenotypeTable, HomologyId,
     MicroPatch, Organism, Organisms, SpatialGrid, Table, TickContext, Tile, Wide, WorldState,
@@ -335,6 +335,10 @@ fn division_rules() -> Rules {
             connection_ppm: 150_000,
             condition_ppm: 50_000,
             max_ppm: 600_000,
+        },
+        speciation: Speciation {
+            tau_speciation: 16_384,
+            unshared_take_ppm: 500_000,
         },
     }
 }

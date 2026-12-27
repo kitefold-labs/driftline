@@ -17,7 +17,7 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
 > a four-phase tick with division and mutation, the canonical encoding with checkpoints and
-> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, and the
+> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, species, and the
 > `driftline-cli` `run`, `bench` and `serve` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
@@ -131,6 +131,10 @@ deletion_ppm = 500          # remove one gene
 connection_ppm = 1000       # add a random connection gene
 condition_ppm = 200         # change one gene's expression condition
 max_ppm = 500000            # cap on each rate after flux and repair genes
+
+[speciation]
+tau_speciation = 16384      # raw Fx bits (0.25): mating needs a smaller distance, a larger one founds a species
+unshared_take_ppm = 500000  # chance crossover keeps one unshared gene of the fitter parent
 ```
 
 ## Running and benchmarking a world
@@ -202,11 +206,13 @@ unchanged.
 
 **The hook.** `World::step_observed(ticks, &mut |tick, record| ..)` calls the observer for
 every birth, in commit order, with a `BirthRecord { tile, parent, parent_b, child, is_new,
-born }`. `born` is `Some(NewGenotype { hash, genome })` exactly when the child's genome is
-new to the table. The record borrows the genotype table for the call, so an observer
+born, founded }`. `born` is `Some(NewGenotype { hash, genome, species })` exactly when the
+child's genome is new to the table, and `founded` is the species the birth founded, if any. The record borrows the genotype table for the call, so an observer
 copies what it keeps; core allocates nothing for it. `World::step`, `serial_commit` and
 `commit_births` call the same code with a no-op observer. `parent_b` is `None` until sexual
-reproduction exists.
+births exist. Telemetry reads a birth's species from the record, never from the table, so a
+thread that only receives copies of the records can fold them; the founders' species are
+copied from the table once, when the tree is seeded.
 
 ```rust
 let mut world = World::new(seed, &rules, 3, 60)?;
@@ -218,7 +224,9 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 
 - **Events** (`SimEvent`, integers only): `GenotypeCreated`, `GenotypeExtinct`,
   `SpeciesFounded`, `Abiogenesis`, `Perturbation`, `EpochTransition`, in one ordered log.
-  A run emits `GenotypeCreated` today (founders at tick 0, then every new genotype).
+  A run emits `GenotypeCreated` today (founders at tick 0, then every new genotype) and
+  `SpeciesFounded` (one per species of the seeded table at tick 0, then one per birth whose
+  record says it founded a species).
   `GenotypeExtinct` is emitted by `GenotypeTree::on_release`, which nothing calls until
   death exists. The other four are stored and queryable, but the mechanics that produce
   them are not built yet; they enter the log through `GenotypeTree::record`.
@@ -342,6 +350,48 @@ and division has no energy cost.
   unchanged one adds to its parent's live count (`GenotypeTable::retain`), so a genotype
   is recorded only when replication changes the genome.
 
+## Genetic distance, mating, crossover and species
+
+Section 4.3 of the design doc, in `genome/distance.rs` and `genotypes.rs`. The simulation
+does not mate yet: `mate` and `crossover` are tested and exported, but no tick calls them
+(there is no sexual birth path). Species are assigned today.
+
+- **Distance:** `genetic_distance(a, b)` merges the two genomes by `homology_id`. A gene is
+  *shared* if both hold its id. The distance is `unshared / (shared + unshared)` plus the
+  mean over shared genes of `popcount(payload_a ^ payload_b) / 64`, where a gene's payload
+  is its kind, condition and parameters. It is an `Fx` in `[0, 2]`, in integers (each term
+  floored to Q16.16 bits), symmetric, 0 for equal genomes, and 0 for two empty ones. It
+  costs one pass and allocates nothing. The design doc defines a fraction, so the distance
+  is normalised by genome length rather than linear in it: appending `k` unshared genes
+  to `n` identical ones gives `k / (n + k)`. The Hamming parameter term is a crude metric
+  (`shortcut:` in the code); replace it when a measured species-count problem appears or
+  the design doc defines a kind-aware one.
+- **Mating:** `mate(a, b, tau)` succeeds only when the distance is strictly below `tau`;
+  at `tau` it fails with a `MateError`.
+- **Crossover:** `crossover(a, b, fitter, key, rules)` takes either parent's copy of a
+  shared gene by a fair coin, and an unshared gene only from the fitter parent, each kept
+  with probability `unshared_take_ppm`; the other parent's unshared genes are dropped. The
+  result is sorted by id, built through `Genome::new`. The caller names the fitter parent
+  (`Side`) and builds the `Key` with `CROSSOVER_SALT`, which cannot collide with mutation's
+  salts. This reading of "from the fitter-provisioned parent" is an interpretation.
+- **Species:** each genotype has a `SpeciesId` and each species a representative, its first
+  genotype. `GenotypeTable::intern` puts a new genome with no parent into the lowest species
+  whose representative is within `tau` (distance `<= tau`), or founds one.
+  `intern_child(genome, parent)`, which `commit_births` uses, keeps the parent's species
+  unless the child is strictly farther than `tau` from that species' representative.
+  A genome already in the table changes nothing. Species are never removed. Representatives
+  stay in the table with their genomes for the whole run, also at live count 0: `release`
+  never removes an entry, a child of the species is still measured against it, and
+  interning its genome again revives the same id and species. Species drift follows from
+  fixing the representative.
+- **Rules:** `[speciation]` has `tau_speciation`, raw `Fx` bits in `0..=131072` (the
+  default in the examples is 16384, 0.25), and `unshared_take_ppm`, `0..=1000000` (500000).
+  Both are placeholders. `tau` is rules, not state: `World::new` sets it on the table, and a
+  table from `GenotypeTable::decode` has `DEFAULT_TAU` (0.25) until `set_tau` is called.
+- **Birth record:** `NewGenotype` has the child's `species`, and `BirthRecord.founded` is
+  `Some(species)` exactly when the birth founded one (then `born.species` is the same). An
+  observer needs no table access to learn species.
+
 ## Canonical encoding, checkpoints and the state hash
 
 `WorldState` is the root of what is saved and hashed: the tick, the seed, the next entity
@@ -351,7 +401,7 @@ serves both uses.
 - **Encoding:** `WorldState::encode` writes little-endian, fixed-width integers with `u32`
   counts and lengths, fields in declared order and no padding. `canon.rs` has the `Writer`
   and the `Reader` every part uses. The layout starts with the magic `DRFT` and a `u32`
-  schema version (1), and is described in `world.rs`.
+  schema version (2), and is described in `world.rs`.
 - **State hash:** `WorldState::state_hash` is BLAKE3 over those bytes. It is the same on
   x86_64, ARM64 and wasm32: the wasm32 harness folds it into its checksum.
 - **Checkpoints:** `WorldState::checkpoint` is the encoding compressed with zstd, with a
@@ -359,7 +409,8 @@ serves both uses.
   running on from it equals never having stopped. The compressed bytes can change with
   the zstd version; the hash cannot.
 - **What is state:** organisms, controller node values (recurrent connections read last
-  tick's values), each tile's radiation flux and chemical fields, genomes and live counts.
+  tick's values), each tile's radiation flux and chemical fields, genomes, live counts,
+  and each genotype's species and each species' representative.
   Left out, and rebuilt: the spatial grid, the action buffer, compiled controllers, genome
   hashes and the table's hash index, and the commit count of `Organisms`. Storage capacity
   is configuration, like the rules: the caller passes it to `restore`, and must pass the
@@ -371,7 +422,10 @@ serves both uses.
   count and `capacity` the organisms per tile. They also reject state the tick would
   panic on: unsorted or repeated organism ids, an id at or above the next entity id, an
   unknown genotype, a live count that does not match the organisms, a position off the
-  patch and a negative radiation flux.
+  patch, a negative radiation flux, and species that do not add up (a representative that
+  is not an entry or not of its own species, an entry whose species has no
+  representative). A representative or a species with no living organism is valid.
+  Version 2 added species to the genotype table; version 1 checkpoints are rejected.
 
 ## Matter ledgers and the energy budget
 

@@ -220,6 +220,7 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
         child: GenotypeId(0),
         is_new: false,
         born: None,
+        founded: None,
     };
     let mut recorder = TapeRecorder::new();
     recorder.observe(2, &birth(0));

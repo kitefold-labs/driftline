@@ -3,7 +3,7 @@
 mod common;
 
 use common::genome;
-use driftline_core::{BirthRecord, GenotypeId, GenotypeTable, NewGenotype};
+use driftline_core::{BirthRecord, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
 use driftline_telemetry::{GenotypeTree, SimEvent, TelemetryConfig};
 
 fn config(keep_abundance: u32, keep_ticks: u64) -> TelemetryConfig {
@@ -38,7 +38,9 @@ fn born(tree: &mut GenotypeTree, tick: u64, parent: u32, child: u32) {
             born: Some(NewGenotype {
                 hash: &hash,
                 genome: &g,
+                species: SpeciesId(0),
             }),
+            founded: None,
         },
     );
 }
@@ -54,6 +56,7 @@ fn copy(tree: &mut GenotypeTree, tick: u64, id: u32) {
             child: GenotypeId(id),
             is_new: false,
             born: None,
+            founded: None,
         },
     );
 }
@@ -82,15 +85,22 @@ fn founders_are_roots_with_their_hash_and_genome() {
     assert_eq!(tree.hash(GenotypeId(0)), Some(&genome(0).hash()));
     assert_eq!(
         tree.events(),
-        [SimEvent::GenotypeCreated {
-            tick: 0,
-            tile: 2,
-            genotype: GenotypeId(0),
-            hash: genome(0).hash(),
-            parent_a: None,
-            parent_b: None,
-            species: 0,
-        }]
+        [
+            SimEvent::GenotypeCreated {
+                tick: 0,
+                tile: 2,
+                genotype: GenotypeId(0),
+                hash: genome(0).hash(),
+                parent_a: None,
+                parent_b: None,
+                species: 0,
+            },
+            SimEvent::SpeciesFounded {
+                tick: 0,
+                species: 0,
+                founder: GenotypeId(0),
+            }
+        ]
     );
 }
 
@@ -115,7 +125,7 @@ fn a_new_genotype_becomes_a_child_node_and_an_unchanged_birth_only_counts() {
         .count();
     assert_eq!(created, 2, "the unchanged birth emits nothing");
     assert!(matches!(
-        tree.events()[1],
+        tree.events()[2],
         SimEvent::GenotypeCreated {
             tick: 5,
             tile: 1,
@@ -251,7 +261,8 @@ fn every_event_variant_is_logged_in_emit_order() {
     for e in &events {
         tree.record(e.clone());
     }
-    assert_eq!(&tree.events()[1..], events);
+    // The founder's creation and its species' founding come first.
+    assert_eq!(&tree.events()[2..], events);
 }
 
 #[test]

@@ -36,7 +36,7 @@ use crate::tick::{TickContext, Tile, serial_commit_with, tick};
 /// First four bytes of an encoded world: `DRFT`.
 const MAGIC: u32 = u32::from_le_bytes(*b"DRFT");
 /// Version of the layout in the module docs. A change to the layout needs a new number.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The world state that exists so far: the tiles, the genotype table and the counters
 /// the serial commit and the PRNG keys need. The design doc's `PlanetState` will hold more.
@@ -348,6 +348,7 @@ impl World {
             .map(|index| founder_genome(seed, index))
             .collect();
         let mut genotypes = GenotypeTable::new();
+        genotypes.set_tau(rules.speciation.tau());
         let mut next_entity_id = 0;
         let tiles = (0..tiles)
             .map(|tile_id| {
