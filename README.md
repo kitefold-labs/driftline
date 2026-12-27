@@ -233,6 +233,14 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 - **Defaults** (placeholders, in `TelemetryConfig`): `keep_abundance` 100, `keep_ticks`
   10 000, `census_interval` 100, `hot_ticks` 1 000 000, `macro_ticks` 10 000.
   `macro_ticks` should become the core `MACRO_TICK` once that exists.
+- **Demographic tape** (`tape` module). A permanent, append-only record with one row per
+  `(tick, tile, tier)` and eight counters (asexual and sexual births, deaths, migrations
+  in and out, promotions out and in, abiogenesis); all-zero rows are not stored and
+  nothing removes a row. `TapeRecorder::observe` fed by `step_observed` records Micro
+  asexual births, the only mechanic that exists today; the other columns are filled by
+  later mechanics through `DemographicTape::record`. `population(tier, tile, initial,
+  up_to_tick)` replays the rows onto a tile's founder count. It is kept in memory only
+  (see the `shortcut:` note in `tape.rs`) and is not part of the state hash.
 - **The store** is in-process DuckDB with the tables `genotypes`, `census`, `events` and
   `extinct_clades` (genomes stay in the tree). It is loaded, then sealed:
   `enable_external_access` is off (no file or network reads, `COPY`, `ATTACH`, or
