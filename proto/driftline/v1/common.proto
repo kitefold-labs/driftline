@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package driftline.v1;
+
+// Mirrors driftline_core::micro::Element. 0 is reserved for "not set", so these
+// numbers are not the core ordinals: map by name.
+enum Element {
+  ELEMENT_UNSPECIFIED = 0;
+  ELEMENT_CARBON = 1;
+  ELEMENT_NITROGEN = 2;
+  ELEMENT_PHOSPHORUS = 3;
+}

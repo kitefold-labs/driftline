@@ -534,7 +534,7 @@ In `driftline-bevy`, `PlanetState` (local sandboxes) or the interpolated snapsho
 | 3 | Is `develop()` expressive enough? | Closed-form composition from expression conditions, validated against clusters. | A richer developmental model, decided after Phase 4 shows what clusters evolve. |
 | 4 | Tile count for the first canonical world? | 162. | 252–642 as core budget allows. |
 | 5 | Is 32-bit range sufficient for every quantity? | Yes for positions, energy and stores, with rules validation. **Still open for per-cell concentrations.** See the range check below. | Widen specific fields to `Wide` if Phase 1 finds a quantity that needs it. |
-| 6 | Are `buffa` and `connectrpc` mature enough for the single endpoint? | Yes, as in v1.5. | Evaluate at the start of Phase 2; the schemas do not depend on the choice. |
+| 6 | Are `buffa` and `connectrpc` mature enough for the single endpoint? | **Closed: yes.** See the checks below. | The fallback was `tonic` + `prost` + `tonic-web`, which needs a second layer for browsers; it was not needed. |
 | 7 | Should unrelated cells be able to bond? | Off by default. | On, to allow aggregative multicellularity as a second route. |
 
 ### Decision 2: PRNG measurements
@@ -571,3 +571,18 @@ This cannot happen in the tick as it stands, which has no death, injection or de
 
 *   **Widen the six patch fields to `Wide`.** Detritus decomposes into inorganic, so all six fields change, not only detritus. Diffusion and decomposition then need a `Wide` by `Fx` product that uses no 128-bit arithmetic, the canonical encoding changes, and a patch grows from 384 KiB to 768 KiB.
 *   **Keep `Fx` and cap a pool by rule,** with defined behaviour for an amount that does not fit, for example leaving it in a neighbouring cell.
+
+### Decision 6: `buffa` and `connectrpc`
+
+Checked with a throwaway server (one unary and one server-streaming method, plus `grpc.health.v1.Health`) on the toolchain in `rust-toolchain.toml` (rustc 1.100.1), with `--locked` builds. Versions: `connectrpc` 0.10.0, `connectrpc-build` 0.10.0, `connectrpc-health` 0.10.0, and `buffa` 0.9.2, the version those crates pin (a direct dependency on `buffa` 0.10 gives two copies and the generated code does not compile). `connectrpc` is pre-1.0 and reports passing the Connect conformance suite on all three protocols.
+
+| Check | Result |
+| :--- | :--- |
+| One port answers Connect, gRPC and gRPC-Web | Yes. `curl` against one `Server::serve` port: Connect JSON unary, gRPC-Web over HTTP/1.1, gRPC over HTTP/2 without TLS. Browsers need no proxy. |
+| Server streaming works | Yes, in all three: Connect enveloped JSON, gRPC with a `grpc-status: 0` trailer. |
+| Builds on the pinned toolchain with `--locked` | Yes. |
+| Code generation inside `cargo build` | Yes, with `connectrpc_build::Config::use_buf()` from `build.rs`. It needs `buf` on `PATH` (or `protoc`), nothing else, and nothing generated is committed. `buf build --path` takes paths relative to the working directory, so `build.rs` runs it inside `proto/`, where `buf.yaml` lives. The generated code also needs the `serde` crate with `derive`, and `buffa` with `json`. |
+
+Reproduce: `cargo build -p driftline-proto --locked` (needs `buf`), then `driftline-cli serve <rules.toml> --seed 1` and call it with `curl -H 'content-type: application/json' -d '{}' http://127.0.0.1:8650/driftline.v1.ObservationService/GetStateHash`. `crates/driftline-cli/src/serve/tests.rs` calls health over Connect, gRPC and gRPC-Web.
+
+Reasons: every check passed on the first working build, so the §5.1 claim stands as written. The costs are `buf` as a build tool in every CI job that builds the workspace, and pre-1.0 APIs, which `Cargo.lock` and the exact versions above contain.

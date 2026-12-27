@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package driftline.v1;
+
+import "driftline/v1/common.proto";
+
+// Changes to a world: perturbations on the live world, and checkpoints and sandboxes.
+service WorldControlService {
+  // Queues a perturbation. The server chooses when it takes effect.
+  rpc QueuePerturbation(QueuePerturbationRequest) returns (QueuePerturbationResponse);
+  // Saves a checkpoint of the world.
+  rpc CreateCheckpoint(CreateCheckpointRequest) returns (CreateCheckpointResponse);
+  // Starts a private sandbox from a checkpoint.
+  rpc ForkSandbox(ForkSandboxRequest) returns (ForkSandboxResponse);
+  // Steps a sandbox. Never the live world.
+  rpc StepTicks(StepTicksRequest) returns (StepTicksResponse);
+}
+
+enum PerturbationKind {
+  PERTURBATION_KIND_UNSPECIFIED = 0;
+  // Moves `amount` of `element` from the exogenous reservoir into the inorganic
+  // pool of patch cell (x, y) of tile `tile_id`.
+  PERTURBATION_KIND_ADD_INORGANIC = 1;
+}
+
+// The server chooses the apply tick and the sequence number; the client cannot
+// give either. Both are returned in the response.
+message QueuePerturbationRequest {
+  PerturbationKind kind = 1;
+  // TileId: the tile's index in world order. Fits in 16 bits.
+  uint32 tile_id = 2;
+  // Micro cell column and row, each 0 to 127.
+  uint32 x = 3;
+  uint32 y = 4;
+  Element element = 5;
+  // Raw Fx bits (I16F16). Never negative.
+  sfixed32 amount = 6;
+}
+
+message QueuePerturbationResponse {
+  // The tick the server chose. Always in the future when assigned.
+  uint64 apply_tick = 1;
+  // Server-assigned order of the perturbation in the log.
+  uint64 seq = 2;
+}
+
+message CreateCheckpointRequest {}
+
+message CreateCheckpointResponse {
+  // The tick of the checkpoint.
+  uint64 tick = 1;
+  // 32-byte state hash of the checkpoint.
+  bytes hash = 2;
+}
+
+message ForkSandboxRequest {
+  // The tick of the checkpoint to fork from.
+  uint64 tick = 1;
+}
+
+message ForkSandboxResponse {
+  string sandbox_id = 1;
+}
+
+message StepTicksRequest {
+  string sandbox_id = 1;
+  uint64 ticks = 2;
+}
+
+message StepTicksResponse {
+  uint64 tick = 1;
+  // 32-byte state hash after the last tick.
+  bytes hash = 2;
+}

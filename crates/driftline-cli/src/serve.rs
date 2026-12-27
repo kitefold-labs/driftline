@@ -1,0 +1,262 @@
+//! `driftline-cli serve`: hosts a seeded world and serves the three Driftline services
+//! and the standard gRPC health service from one `ConnectRPC` port (design doc section 5.1).
+//!
+//! The rule that keeps a slow client from delaying a tick: the tick thread owns the
+//! `World` and has no lock, `.await` or blocking send in common with the network tasks.
+//! After each tick it overwrites the latest `{tick, hash}` in a `tokio::sync::watch`
+//! channel, which never waits for a reader. Network tasks read only that snapshot and
+//! never touch the `World`. A stream added later must read from a bounded
+//! `tokio::sync::broadcast` channel, where a lagging receiver loses messages instead of
+//! making the sender wait.
+
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
+
+use connectrpc::{ConnectError, RequestContext, Response, Router, ServiceRequest};
+use connectrpc::{Server, ServiceResult, ServiceStream, server::BoundServer};
+use driftline_core::World;
+use driftline_proto::v1::{
+    CreateCheckpointRequest, CreateCheckpointResponse, EXPERIMENT_SERVICE_SERVICE_NAME,
+    ExperimentService, ExperimentServiceExt, ForkSandboxRequest, ForkSandboxResponse,
+    GetGenomeByHashRequest, GetGenomeByHashResponse, GetHealthMatrixRequest,
+    GetHealthMatrixResponse, GetOrganismRequest, GetOrganismResponse, GetStateHashRequest,
+    GetStateHashResponse, OBSERVATION_SERVICE_SERVICE_NAME, ObservationService,
+    ObservationServiceExt, QueryPhylogenySqlRequest, QueryPhylogenySqlResponse,
+    QueuePerturbationRequest, QueuePerturbationResponse, RunHeadlessSweepRequest,
+    RunHeadlessSweepResponse, RunShadowControlRequest, RunShadowControlResponse, StepTicksRequest,
+    StepTicksResponse, StreamMacroSummaryRequest, StreamMacroSummaryResponse,
+    StreamTileDeltasRequest, StreamTileDeltasResponse, WORLD_CONTROL_SERVICE_SERVICE_NAME,
+    WorldControlService, WorldControlServiceExt,
+};
+use tokio::sync::{oneshot, watch};
+
+/// `--listen` when it is not given: loopback only, so a bare `serve` is not exposed.
+pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:8650";
+/// The world's pace (design doc section 8: 10 to 30 ticks/s for the canonical world).
+// shortcut: one fixed pace, and a tick slower than its interval runs the next one at once
+// instead of skipping; add a `--tick-rate` option when a deployment needs another pace.
+const TICKS_PER_SECOND: u32 = 20;
+
+/// What the network tasks may see of the world: the last tick and its state hash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Snapshot {
+    tick: u64,
+    hash: [u8; 32],
+}
+
+impl Snapshot {
+    fn of(world: &World) -> Self {
+        Self {
+            tick: world.state().tick,
+            hash: world.hash(),
+        }
+    }
+}
+
+/// Publishes `snapshot`, replacing any earlier one a reader has not looked at. Never
+/// waits. Returns false once every reader is gone, which is the tick thread's cue to stop.
+fn publish(latest: &watch::Sender<Snapshot>, snapshot: Snapshot) -> bool {
+    latest.send(snapshot).is_ok()
+}
+
+/// Runs `step` once per `interval` and publishes what it returns, until nobody reads.
+/// Runs on its own thread, so it must not touch the async runtime.
+fn tick_loop(
+    latest: &watch::Sender<Snapshot>,
+    interval: Duration,
+    mut step: impl FnMut() -> Snapshot,
+) {
+    let mut next = Instant::now();
+    loop {
+        next += interval;
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        if !publish(latest, step()) {
+            return;
+        }
+    }
+}
+
+/// The handlers of all three services. Methods that later work will fill in answer
+/// `unimplemented`.
+struct Handlers {
+    latest: watch::Receiver<Snapshot>,
+}
+
+// The allows below: `refining_impl_trait` because the traits return `impl Encodable<R>`, and the
+// handlers return the owned response `R` (the form the connectrpc docs show), and
+// `unused_async_trait_impl` because the traits want a future even where nothing is awaited.
+
+/// An RPC that is declared in the schema and not built yet.
+macro_rules! not_built {
+    ($method:ident, $request:ty, $response:ty) => {
+        async fn $method(
+            &self,
+            _ctx: RequestContext,
+            _request: ServiceRequest<'_, $request>,
+        ) -> ServiceResult<$response> {
+            Err(ConnectError::unimplemented(concat!(
+                stringify!($method),
+                " is not implemented yet"
+            )))
+        }
+    };
+    (stream $method:ident, $request:ty, $response:ty) => {
+        async fn $method(
+            &self,
+            _ctx: RequestContext,
+            _request: ServiceRequest<'_, $request>,
+        ) -> ServiceResult<ServiceStream<$response>> {
+            Err(ConnectError::unimplemented(concat!(
+                stringify!($method),
+                " is not implemented yet"
+            )))
+        }
+    };
+}
+
+#[allow(refining_impl_trait, clippy::unused_async_trait_impl)]
+impl ObservationService for Handlers {
+    not_built!(stream stream_tile_deltas, StreamTileDeltasRequest, StreamTileDeltasResponse);
+    not_built!(stream stream_macro_summary, StreamMacroSummaryRequest, StreamMacroSummaryResponse);
+    not_built!(get_organism, GetOrganismRequest, GetOrganismResponse);
+    not_built!(
+        get_genome_by_hash,
+        GetGenomeByHashRequest,
+        GetGenomeByHashResponse
+    );
+
+    async fn get_state_hash(
+        &self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, GetStateHashRequest>,
+    ) -> ServiceResult<GetStateHashResponse> {
+        // Copied out at once: a `Ref` held across an await would make the tick thread's
+        // next publish wait for this task.
+        let Snapshot { tick, hash } = *self.latest.borrow();
+        Response::ok(GetStateHashResponse {
+            tick,
+            hash: hash.to_vec(),
+            ..Default::default()
+        })
+    }
+}
+
+#[allow(refining_impl_trait, clippy::unused_async_trait_impl)]
+impl WorldControlService for Handlers {
+    not_built!(
+        queue_perturbation,
+        QueuePerturbationRequest,
+        QueuePerturbationResponse
+    );
+    not_built!(
+        create_checkpoint,
+        CreateCheckpointRequest,
+        CreateCheckpointResponse
+    );
+    not_built!(fork_sandbox, ForkSandboxRequest, ForkSandboxResponse);
+    not_built!(step_ticks, StepTicksRequest, StepTicksResponse);
+}
+
+#[allow(refining_impl_trait, clippy::unused_async_trait_impl)]
+impl ExperimentService for Handlers {
+    not_built!(
+        run_headless_sweep,
+        RunHeadlessSweepRequest,
+        RunHeadlessSweepResponse
+    );
+    not_built!(
+        run_shadow_control,
+        RunShadowControlRequest,
+        RunShadowControlResponse
+    );
+    not_built!(
+        query_phylogeny_sql,
+        QueryPhylogenySqlRequest,
+        QueryPhylogenySqlResponse
+    );
+    not_built!(
+        get_health_matrix,
+        GetHealthMatrixRequest,
+        GetHealthMatrixResponse
+    );
+}
+
+/// The router with the three services and `grpc.health.v1.Health`, which answers
+/// `SERVING` for the whole server (`""`) and for each service.
+fn router(latest: watch::Receiver<Snapshot>) -> Router {
+    let handlers = std::sync::Arc::new(Handlers { latest });
+    let (router, _health) = connectrpc_health::install_static(
+        Router::new(),
+        [
+            OBSERVATION_SERVICE_SERVICE_NAME,
+            WORLD_CONTROL_SERVICE_SERVICE_NAME,
+            EXPERIMENT_SERVICE_SERVICE_NAME,
+        ],
+    );
+    let router = ObservationServiceExt::register(handlers.clone(), router);
+    let router = WorldControlServiceExt::register(handlers.clone(), router);
+    ExperimentServiceExt::register(handlers, router)
+}
+
+/// Serves on `bound` until `shutdown` completes, running `step` on a tick thread every
+/// `interval`. Fails if the tick thread stops (a panic in `step`), so a world that has
+/// stopped is never served as if it were alive.
+async fn serve_on(
+    bound: BoundServer,
+    initial: Snapshot,
+    interval: Duration,
+    step: impl FnMut() -> Snapshot + Send + 'static,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    let (latest_tx, latest_rx) = watch::channel(initial);
+    let (stopped_tx, stopped_rx) = oneshot::channel::<()>();
+    std::thread::Builder::new()
+        .name("tick".into())
+        .spawn(move || {
+            // Dropped when the thread ends, however it ends, which wakes `stopped_rx`.
+            let _stopped = stopped_tx;
+            tick_loop(&latest_tx, interval, step);
+        })
+        .map_err(|e| format!("cannot start the tick thread: {e}"))?;
+
+    // Not a graceful shutdown: every call is a quick read, and a client that never
+    // finishes its request must not keep the server from stopping.
+    tokio::select! {
+        served = bound.serve(router(latest_rx)) => served.map_err(|e| format!("the server failed: {e}")),
+        () = shutdown => Ok(()),
+        _ = stopped_rx => Err("the tick thread stopped".into()),
+    }
+}
+
+/// Binds `listen`, prints `listening on <address>` and serves `world` until ctrl-c.
+///
+/// # Errors
+/// If the address cannot be bound, the server fails, or the tick thread stops.
+pub(crate) fn run(mut world: World, listen: SocketAddr) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("cannot start the async runtime: {e}"))?;
+    runtime.block_on(async {
+        let bound = Server::bind(listen)
+            .await
+            .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
+        let addr = bound.local_addr().map_err(|e| e.to_string())?;
+        println!("listening on {addr}");
+        let initial = Snapshot::of(&world);
+        let step = move || {
+            world.step(1);
+            Snapshot::of(&world)
+        };
+        let interval = Duration::from_secs(1) / TICKS_PER_SECOND;
+        serve_on(bound, initial, interval, step, async {
+            // If the signal handler cannot be installed this returns at once and the
+            // server stops, which is better than a server that cannot be stopped.
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+    })
+}
+
+#[cfg(test)]
+mod tests;
