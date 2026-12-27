@@ -1,0 +1,3 @@
+# Algorithm and product names in prose, for clippy::doc_markdown. ".." keeps the defaults.
+doc-valid-idents = ["DuckDB", ".."]
+allow-unwrap-in-tests = true

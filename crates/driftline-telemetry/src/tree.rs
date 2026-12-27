@@ -1,0 +1,276 @@
+//! The genotype tree (design doc sections 4.6 and 4.7): every genotype's parents, origin,
+//! genome and abundance, with extinct lineages folded away once nothing descends from them.
+
+use crate::TelemetryConfig;
+use crate::event::SimEvent;
+use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable};
+use std::collections::BTreeMap;
+
+/// One genotype in the tree.
+#[derive(Debug, Clone)]
+pub struct Node {
+    /// BLAKE3 of the genome.
+    pub hash: [u8; 32],
+    /// The genome, kept for as long as the node is in the tree.
+    pub genome: Genome,
+    /// First parent; `None` for a founder.
+    pub parent_a: Option<GenotypeId>,
+    /// Second parent; always `None` while reproduction is asexual.
+    pub parent_b: Option<GenotypeId>,
+    /// Species, 0 until species exist.
+    pub species: u32,
+    /// Tick the genotype first appeared.
+    pub origin_tick: u64,
+    /// Tile it first appeared on.
+    pub origin_tile: u16,
+    /// Organisms carrying it now.
+    pub live_count: u32,
+    /// Most organisms it ever had at once, as seen at births and deaths.
+    pub peak_abundance: u32,
+    /// Tick of its latest birth or death.
+    pub last_seen: u64,
+    /// Child nodes still in the tree.
+    children: u32,
+}
+
+/// A lineage with no living descendants that was dropped from the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtinctCladeSummary {
+    /// The oldest genotype of the clade.
+    pub clade_root: GenotypeId,
+    /// Genotypes folded into it.
+    pub genotypes: u64,
+    /// Highest peak abundance of any of them.
+    pub peak_abundance: u32,
+    /// Tick the first of them appeared.
+    pub first_tick: u64,
+    /// Tick the last of them was seen.
+    pub last_tick: u64,
+}
+
+/// Genotypes by id, the event log, and the summaries of what was folded.
+#[derive(Debug)]
+pub struct GenotypeTree {
+    nodes: BTreeMap<GenotypeId, Node>,
+    by_hash: BTreeMap<[u8; 32], GenotypeId>,
+    summaries: Vec<ExtinctCladeSummary>,
+    events: Vec<SimEvent>,
+    config: TelemetryConfig,
+}
+
+impl GenotypeTree {
+    /// A tree seeded with the founders in `table`: roots with their hash and genome, and a
+    /// `GenotypeCreated` event each at tick 0. `tile_of` says which tile each one first
+    /// appeared on.
+    #[must_use]
+    pub fn from_table(
+        table: &GenotypeTable,
+        config: TelemetryConfig,
+        tile_of: impl Fn(GenotypeId) -> u16,
+    ) -> Self {
+        let mut tree = Self {
+            nodes: BTreeMap::new(),
+            by_hash: BTreeMap::new(),
+            summaries: Vec::new(),
+            events: Vec::new(),
+            config,
+        };
+        for (id, g) in table.iter() {
+            let tile = tile_of(id);
+            tree.insert(id, &g.hash, &g.genome, [None, None], 0, tile);
+            if let Some(node) = tree.nodes.get_mut(&id) {
+                node.live_count = g.live_count;
+                node.peak_abundance = g.live_count;
+            }
+        }
+        tree
+    }
+
+    fn insert(
+        &mut self,
+        id: GenotypeId,
+        hash: &[u8; 32],
+        genome: &Genome,
+        parents: [Option<GenotypeId>; 2],
+        tick: u64,
+        tile: u16,
+    ) {
+        self.nodes.insert(
+            id,
+            Node {
+                hash: *hash,
+                genome: genome.clone(),
+                parent_a: parents[0],
+                parent_b: parents[1],
+                species: 0,
+                origin_tick: tick,
+                origin_tile: tile,
+                live_count: 0,
+                peak_abundance: 0,
+                last_seen: tick,
+                children: 0,
+            },
+        );
+        self.by_hash.insert(*hash, id);
+        self.events.push(SimEvent::GenotypeCreated {
+            tick,
+            tile,
+            genotype: id,
+            hash: *hash,
+            parent_a: parents[0],
+            parent_b: parents[1],
+            species: 0,
+        });
+    }
+
+    /// Records one birth from the core hook: a new genotype becomes a node (copying its
+    /// genome out of the record) and its parent gains a child; the child's count goes up.
+    ///
+    /// # Panics
+    /// If the record names a genotype the tree does not hold (the tree was not seeded from
+    /// the same world), or the child's count overflows.
+    pub fn on_birth(&mut self, tick: u64, record: &BirthRecord<'_>) {
+        if let Some(born) = record.born {
+            self.insert(
+                record.child,
+                born.hash,
+                born.genome,
+                [Some(record.parent), record.parent_b],
+                tick,
+                record.tile,
+            );
+            self.nodes
+                .get_mut(&record.parent)
+                .expect("a birth's parent is in the tree")
+                .children += 1;
+        }
+        let node = self
+            .nodes
+            .get_mut(&record.child)
+            .expect("a birth's child is in the tree");
+        node.live_count = node.live_count.checked_add(1).expect("live count fits u32");
+        node.peak_abundance = node.peak_abundance.max(node.live_count);
+        node.last_seen = tick;
+    }
+
+    /// Records one death. A genotype whose count reaches 0 emits `GenotypeExtinct` and is
+    /// folded away if nothing descends from it and it is not worth keeping.
+    ///
+    /// # Panics
+    /// If `id` is not in the tree or its count is already 0.
+    pub fn on_release(&mut self, tick: u64, id: GenotypeId) {
+        let node = self
+            .nodes
+            .get_mut(&id)
+            .expect("a released genotype is in the tree");
+        node.live_count = node
+            .live_count
+            .checked_sub(1)
+            .expect("release of genotype with live count 0");
+        node.last_seen = tick;
+        if node.live_count == 0 {
+            self.events
+                .push(SimEvent::GenotypeExtinct { tick, genotype: id });
+            self.prune(id);
+        }
+    }
+
+    /// Whether an extinct node stays in the tree: it peaked high enough or lived long enough.
+    /// A threshold of 0 never keeps anything.
+    fn worth_keeping(&self, node: &Node) -> bool {
+        let c = &self.config;
+        (c.keep_abundance > 0 && node.peak_abundance >= c.keep_abundance)
+            || (c.keep_ticks > 0 && node.last_seen - node.origin_tick >= c.keep_ticks)
+    }
+
+    /// Removes `start` and then each ancestor left extinct and childless, merging them into
+    /// one summary per clade. Stops at the first node that is alive, has children or is
+    /// worth keeping.
+    // shortcut: only `parent_a` keeps an ancestor in the tree; count `parent_b` as a
+    // parent here when sexual reproduction (which fills it) lands.
+    fn prune(&mut self, start: GenotypeId) {
+        let mut id = start;
+        let mut carry: Option<ExtinctCladeSummary> = None;
+        loop {
+            let removable = self
+                .nodes
+                .get(&id)
+                .is_some_and(|n| n.live_count == 0 && n.children == 0 && !self.worth_keeping(n));
+            if !removable {
+                break;
+            }
+            let node = self.nodes.remove(&id).expect("checked above");
+            self.by_hash.remove(&node.hash);
+            let own = ExtinctCladeSummary {
+                clade_root: id,
+                genotypes: 1,
+                peak_abundance: node.peak_abundance,
+                first_tick: node.origin_tick,
+                last_tick: node.last_seen,
+            };
+            let merged = carry.take().map_or(own.clone(), |c| ExtinctCladeSummary {
+                clade_root: id,
+                genotypes: c.genotypes + 1,
+                peak_abundance: c.peak_abundance.max(own.peak_abundance),
+                first_tick: c.first_tick.min(own.first_tick),
+                last_tick: c.last_tick.max(own.last_tick),
+            });
+            let Some(parent) = node.parent_a else {
+                self.summaries.push(merged);
+                return;
+            };
+            if let Some(p) = self.nodes.get_mut(&parent) {
+                p.children -= 1;
+            }
+            carry = Some(merged);
+            id = parent;
+        }
+        self.summaries.extend(carry);
+    }
+
+    /// Adds an event from outside the tree to the log, after those already in it.
+    pub fn record(&mut self, event: SimEvent) {
+        self.events.push(event);
+    }
+
+    /// The event log, in emit order.
+    #[must_use]
+    pub fn events(&self) -> &[SimEvent] {
+        &self.events
+    }
+
+    /// Clades folded so far, in the order they were folded.
+    #[must_use]
+    pub fn summaries(&self) -> &[ExtinctCladeSummary] {
+        &self.summaries
+    }
+
+    /// The node for `id`, if it is still in the tree.
+    #[must_use]
+    pub fn node(&self, id: GenotypeId) -> Option<&Node> {
+        self.nodes.get(&id)
+    }
+
+    /// Nodes in ascending id order.
+    pub fn nodes(&self) -> impl Iterator<Item = (GenotypeId, &Node)> {
+        self.nodes.iter().map(|(id, n)| (*id, n))
+    }
+
+    /// The genome of `id`, while the node is in the tree.
+    #[must_use]
+    pub fn genome(&self, id: GenotypeId) -> Option<&Genome> {
+        self.node(id).map(|n| &n.genome)
+    }
+
+    /// The hash of `id`, while the node is in the tree.
+    #[must_use]
+    pub fn hash(&self, id: GenotypeId) -> Option<&[u8; 32]> {
+        self.node(id).map(|n| &n.hash)
+    }
+
+    /// The genome with this hash, while its node is in the tree.
+    #[must_use]
+    pub fn genome_by_hash(&self, hash: &[u8; 32]) -> Option<&Genome> {
+        self.by_hash.get(hash).and_then(|id| self.genome(*id))
+    }
+}
