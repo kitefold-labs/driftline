@@ -98,7 +98,10 @@ impl Telemetry {
         }
         self.census
             .extend(census::sample(tick, &world.state().tiles));
-        if tick.is_multiple_of(c.macro_ticks.max(1)) {
+        // Compact when this sample is in a later macro window than the previous one: samples
+        // need not land on the boundary itself.
+        let window = c.macro_ticks.max(1);
+        if tick / window != tick.saturating_sub(c.census_interval) / window {
             self.census = census::compact(std::mem::take(&mut self.census), tick, c);
         }
     }
@@ -115,7 +118,7 @@ impl Telemetry {
     }
 
     /// Census rows, in (tick, tile, genotype) order, with the retention policy applied as
-    /// of the latest macro boundary.
+    /// of the first sample in the latest sampled macro window.
     #[must_use]
     pub fn census(&self) -> &[CensusRow] {
         &self.census

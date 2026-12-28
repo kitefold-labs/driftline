@@ -122,6 +122,23 @@ fn old_rows_are_compacted_on_macro_boundaries_while_the_run_goes() {
     assert_eq!(ticks.into_iter().collect::<Vec<_>>(), [3, 6, 7, 8]);
 }
 
+#[test]
+fn old_rows_are_compacted_when_samples_step_over_the_macro_boundaries() {
+    let mut world = common::world(7);
+    let cfg = TelemetryConfig {
+        census_interval: 3,
+        hot_ticks: 2,
+        macro_ticks: 4,
+        ..config()
+    };
+    let mut telemetry = Telemetry::new(&world, cfg);
+    telemetry.run(&mut world, 9);
+    let ticks: std::collections::BTreeSet<u64> =
+        telemetry.census().iter().map(|r| r.tick).collect();
+    // Samples are at 0, 3, 6 and 9, none on a boundary after 0; window [0,4) keeps tick 3.
+    assert_eq!(ticks.into_iter().collect::<Vec<_>>(), [3, 6, 9]);
+}
+
 fn dump(telemetry: &Telemetry) -> Vec<String> {
     let store = TelemetryStore::build(telemetry, QueryLimits::default()).expect("builds");
     [
