@@ -20,7 +20,7 @@ fn seeded(live: u32, config: TelemetryConfig) -> GenotypeTree {
     for _ in 0..live {
         table.intern(genome(0));
     }
-    GenotypeTree::from_table(&table, config, |_| 2)
+    GenotypeTree::from_table(&table, 0, config, |_| 2)
 }
 
 /// A birth of `child`, with genome `genome(child)`, from `parent` when nothing alive has it.
@@ -90,6 +90,40 @@ fn founders_are_roots_with_their_hash_and_genome() {
             species: 0,
         }]
     );
+}
+
+#[test]
+fn seeding_at_a_later_tick_skips_extinct_entries_and_starts_the_living_there() {
+    let mut table = GenotypeTable::new();
+    let dead = table.intern(genome(0));
+    let live = table.intern(genome(1));
+    table.release(dead);
+    let mut tree = GenotypeTree::from_table(&table, 500, config(0, 10), |_| 2);
+    assert_eq!(tree.nodes().map(|(id, _)| id).collect::<Vec<_>>(), [live]);
+    assert_eq!(
+        tree.events(),
+        [SimEvent::GenotypeCreated {
+            tick: 500,
+            tile: 2,
+            genotype: live,
+            hash: genome(1).hash(),
+            parent_a: None,
+            parent_b: None,
+            species: 0,
+        }]
+    );
+    let node = tree.node(live).expect("living");
+    assert_eq!((node.origin_tick, node.last_seen), (500, 500));
+
+    // The extinct genotype comes back as an ordinary child of its new parent.
+    born(&mut tree, 501, live.0, dead.0);
+    let node = tree.node(dead).expect("back");
+    assert_eq!((node.parent_a, node.origin_tick), (Some(live), 501));
+
+    // 5 ticks in the tree is below keep_ticks: the 500 before it do not count.
+    tree.on_release(505, dead);
+    tree.on_release(505, live);
+    assert!(tree.nodes().next().is_none(), "everything folds");
 }
 
 #[test]

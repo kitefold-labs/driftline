@@ -77,6 +77,27 @@ fn created_events_are_emitted_for_founders_then_births_with_real_hashes() {
 }
 
 #[test]
+fn telemetry_started_on_a_world_under_way_dates_its_roots_to_that_tick() {
+    let mut world = common::world(7);
+    world.step(1);
+    let mut telemetry = Telemetry::new(&world, config());
+    let roots = usize::try_from(world.state().genotypes.len()).expect("fits");
+    telemetry.run(&mut world, 7);
+    let created: Vec<_> = telemetry
+        .tree()
+        .events()
+        .iter()
+        .map(|e| match e {
+            SimEvent::GenotypeCreated { tick, parent_a, .. } => (*tick, parent_a.is_none()),
+            other => panic!("only creations are emitted by a run: {other:?}"),
+        })
+        .collect();
+    assert!(created.len() > roots, "the run must create genotypes");
+    assert!(created[..roots].iter().all(|c| *c == (1, true)));
+    assert!(created[roots..].iter().all(|c| c.0 > 1 && !c.1));
+}
+
+#[test]
 fn census_is_sampled_on_the_interval_and_sums_to_the_population() {
     let (world, telemetry) = run(7, 8);
     let rows = telemetry.census();
@@ -120,6 +141,23 @@ fn old_rows_are_compacted_on_macro_boundaries_while_the_run_goes() {
         telemetry.census().iter().map(|r| r.tick).collect();
     // At tick 8 the hot ticks are 7 and 8; windows [0,4) and [4,8) keep ticks 3 and 6.
     assert_eq!(ticks.into_iter().collect::<Vec<_>>(), [3, 6, 7, 8]);
+}
+
+#[test]
+fn old_rows_are_compacted_when_samples_step_over_the_macro_boundaries() {
+    let mut world = common::world(7);
+    let cfg = TelemetryConfig {
+        census_interval: 3,
+        hot_ticks: 2,
+        macro_ticks: 4,
+        ..config()
+    };
+    let mut telemetry = Telemetry::new(&world, cfg);
+    telemetry.run(&mut world, 9);
+    let ticks: std::collections::BTreeSet<u64> =
+        telemetry.census().iter().map(|r| r.tick).collect();
+    // Samples are at 0, 3, 6 and 9, none on a boundary after 0; window [0,4) keeps tick 3.
+    assert_eq!(ticks.into_iter().collect::<Vec<_>>(), [3, 6, 9]);
 }
 
 fn dump(telemetry: &Telemetry) -> Vec<String> {
