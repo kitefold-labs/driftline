@@ -1,0 +1,16 @@
+[package]
+name = "driftline-telemetry"
+description = "Genotype tree, census, events and a sealed SQL store for Driftline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+driftline-core = { path = "../driftline-core" }
+# Bundled so the build needs no system DuckDB (a slow C++ build). `json` gives
+# json_serialize_sql, which the store uses to parse a query before running it.
+duckdb = { version = "1.20001.0", features = ["bundled", "json"] }
+
+[lints]
+workspace = true

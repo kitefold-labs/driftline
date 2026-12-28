@@ -34,6 +34,31 @@ pub struct PendingBirth {
     pub genome: Option<Genome>,
 }
 
+/// A genotype that a birth brought to life, borrowed from the table for one observer call.
+#[derive(Debug, Clone, Copy)]
+pub struct NewGenotype<'a> {
+    /// BLAKE3 of the genome.
+    pub hash: &'a [u8; 32],
+    /// The genome. Copy it to keep it past the call.
+    pub genome: &'a Genome,
+}
+
+/// One applied birth, as [`commit_births_with`] reports it.
+#[derive(Debug, Clone, Copy)]
+pub struct BirthRecord<'a> {
+    /// Index of the tile in `TileId` order.
+    pub tile: u16,
+    /// The parent's genotype.
+    pub parent: GenotypeId,
+    /// A second parent's genotype; always `None` while reproduction is asexual.
+    pub parent_b: Option<GenotypeId>,
+    /// The child's genotype.
+    pub child: GenotypeId,
+    /// The child's genotype; `Some` exactly when the child is its only living organism: the
+    /// genome is new to the table, or had died out and came back.
+    pub born: Option<NewGenotype<'a>>,
+}
+
 /// A whole-unit rules threshold as an `Fx`.
 fn threshold(whole: i64) -> Fx {
     i32::try_from(whole)
@@ -150,6 +175,24 @@ pub fn commit_births(
     genotypes: &mut GenotypeTable,
     next_entity_id: &mut u64,
 ) {
+    commit_births_with(organisms, births, genotypes, next_entity_id, 0, &mut |_| {});
+}
+
+/// [`commit_births`] for the tile at index `tile`, calling `observe` with one
+/// [`BirthRecord`] per birth, in order, right after the child's genotype is recorded.
+///
+/// The record borrows the table, so an observer copies what it keeps. Nothing is allocated.
+///
+/// # Panics
+/// As [`commit_births`] does.
+pub fn commit_births_with(
+    organisms: &mut Organisms,
+    births: &mut Vec<PendingBirth>,
+    genotypes: &mut GenotypeTable,
+    next_entity_id: &mut u64,
+    tile: u16,
+    observe: &mut impl FnMut(&BirthRecord<'_>),
+) {
     let len = organisms.len();
     assert!(
         births
@@ -182,13 +225,26 @@ pub fn commit_births(
                 parent.n - child.n,
                 parent.p - child.p,
             );
+            let parent_genotype = GenotypeId(parent.genotype);
             let genotype = if let Some(genome) = birth.genome {
                 genotypes.intern(genome)
             } else {
-                let genotype = GenotypeId(parent.genotype);
-                genotypes.retain(genotype);
-                genotype
+                genotypes.retain(parent_genotype);
+                parent_genotype
             };
+            observe(&BirthRecord {
+                tile,
+                parent: parent_genotype,
+                parent_b: None,
+                child: genotype,
+                born: genotypes
+                    .get(genotype)
+                    .filter(|g| g.live_count == 1)
+                    .map(|g| NewGenotype {
+                        hash: &g.hash,
+                        genome: &g.genome,
+                    }),
+            });
             let id = *next_entity_id;
             *next_entity_id += 1;
             Organism {
