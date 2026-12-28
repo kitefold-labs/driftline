@@ -90,7 +90,7 @@ fn distance_has_exact_raw_values() {
     // One shared gene with one bit apart and one unshared gene: 1/2 plus 1/64.
     let d = Genome::new(vec![gene(1, 1), gene(2, 0)]).unwrap();
     assert_eq!(raw(genetic_distance(&a, &d)), 32_768 + 1_024);
-    // Every payload bit differing is a parameter distance of 1.
+    // Every parameter bit differing is 48 of the 64 payload bits.
     let x = Genome::new(vec![gene(1, 0)]).unwrap();
     let y = Genome::new(vec![
         Gene::new(
