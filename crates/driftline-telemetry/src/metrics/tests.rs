@@ -369,7 +369,7 @@ fn the_json_carries_provenance_verdicts_and_the_numbers() {
         .unwrap()
         .to_json();
     for needle in [
-        "\"provenance\": \"protocol\"",
+        "\"provenance\": {\"kind\": \"protocol\"}",
         "\"adaptive_verdict\": \"not_available\"",
         "\"non_plateau_verdict\": \"pass\"",
         "\"tier\": \"meso\", \"component\": \"gene\", \"verdict\": \"not_available\"",

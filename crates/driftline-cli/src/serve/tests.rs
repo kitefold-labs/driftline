@@ -922,7 +922,11 @@ fn the_response_carries_provenance_verdicts_and_the_matrix() {
         HealthVerdict::HEALTH_VERDICT_FAIL
     );
     assert_eq!((scored.ticks, scored.seed_count), (7, 3));
-    assert!(scored.matrix_json.contains("\"provenance\": \"protocol\""));
+    assert!(
+        scored
+            .matrix_json
+            .contains("\"provenance\": {\"kind\": \"protocol\"}")
+    );
     let tiny = Provenance::NonProtocol {
         ticks: 7,
         seed_count: 3,

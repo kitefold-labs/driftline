@@ -333,7 +333,7 @@ impl HealthMatrix {
     #[must_use]
     pub fn to_json(&self) -> String {
         let provenance = match self.provenance {
-            Provenance::Protocol => "\"protocol\"".to_owned(),
+            Provenance::Protocol => "{\"kind\": \"protocol\"}".to_owned(),
             Provenance::NonProtocol { ticks, seed_count } => format!(
                 "{{\"kind\": \"non_protocol\", \"ticks\": {ticks}, \"seed_count\": {seed_count}}}"
             ),
