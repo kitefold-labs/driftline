@@ -57,3 +57,32 @@ fn different_rules_give_a_different_hash() {
     world.step(6);
     assert_ne!(world.hash(), run(7, 6));
 }
+
+#[test]
+fn step_observed_reports_every_birth_and_matches_step() {
+    let rules: Rules = RULES.parse().expect("valid rules");
+    let mut world = World::new(7, &rules, 3, 60).expect("founders fit");
+    let founders = world.state().genotypes.len();
+    let (mut births, mut new) = (0_u32, 0_u32);
+    world.step_observed(6, &mut |tick, r| {
+        assert!((1..=6).contains(&tick) && r.tile < 3);
+        births += 1;
+        assert!(r.parent_b.is_none());
+        if let Some(born) = r.born {
+            new += 1;
+            assert_eq!(r.child.0, founders + new - 1, "new ids are dense");
+            assert_eq!(born.genome.hash(), *born.hash);
+        }
+    });
+    assert!(births > 0 && new > 0, "the run must exercise births");
+    assert_eq!(world.state().genotypes.len(), founders + new);
+    assert_eq!(world.hash(), run(7, 6));
+    for (id, g) in world
+        .state()
+        .genotypes
+        .iter()
+        .filter(|(id, _)| id.0 >= founders)
+    {
+        assert_eq!(g.hash, g.genome.hash(), "{id:?}");
+    }
+}

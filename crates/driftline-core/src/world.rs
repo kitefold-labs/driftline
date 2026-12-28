@@ -26,11 +26,12 @@ use crate::gene::{Condition, Gene, HomologyId};
 use crate::genome::Genome;
 use crate::genotypes::GenotypeTable;
 use crate::index::idx;
+use crate::lifecycle::BirthRecord;
 use crate::micro::{Element, Pool, SIDE};
 use crate::organisms::Organism;
 use crate::rng::{DefaultGen, Draws, Key};
 use crate::rules::Rules;
-use crate::tick::{TickContext, Tile, serial_commit, tick};
+use crate::tick::{TickContext, Tile, serial_commit_with, tick};
 
 /// First four bytes of an encoded world: `DRFT`.
 const MAGIC: u32 = u32::from_le_bytes(*b"DRFT");
@@ -400,11 +401,20 @@ impl World {
         })
     }
 
-    /// Runs `ticks` whole ticks: [`tick`] on every tile, then [`serial_commit`].
+    /// Runs `ticks` whole ticks: [`tick`] on every tile, then [`crate::serial_commit`].
     ///
     /// # Panics
-    /// As [`tick`] and [`serial_commit`] do.
+    /// As [`tick`] and [`crate::serial_commit`] do.
     pub fn step(&mut self, ticks: u64) {
+        self.step_observed(ticks, &mut |_, _| {});
+    }
+
+    /// [`World::step`] that reports every birth to `observe` with the tick it happened
+    /// in, in commit order. The record borrows the genotype table for the call only.
+    ///
+    /// # Panics
+    /// As [`World::step`] does.
+    pub fn step_observed(&mut self, ticks: u64, observe: &mut impl FnMut(u64, &BirthRecord<'_>)) {
         // shortcut: tiles are stepped one after another on the calling thread, step them
         // in parallel when a world has more than one tile to run.
         let state = &mut self.state;
@@ -419,10 +429,12 @@ impl World {
             for tile in &mut state.tiles {
                 tick(tile, &ctx);
             }
-            serial_commit(
+            let tick = state.tick;
+            serial_commit_with(
                 &mut state.tiles,
                 &mut state.genotypes,
                 &mut state.next_entity_id,
+                &mut |record| observe(tick, record),
             );
         }
     }

@@ -17,7 +17,7 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
 > a four-phase tick with division and mutation, the canonical encoding with checkpoints and
-> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, and the
+> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, and the
 > `driftline-cli` `run`, `bench` and `serve` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
@@ -192,6 +192,58 @@ that owns it lands.
 Network tasks read only that snapshot. Streams added later must read from a bounded
 `tokio::sync::broadcast` channel, where a lagging reader drops messages instead of making
 the sender wait.
+
+## Telemetry
+
+`driftline-telemetry` records a run's phylogeny. It is derived data: it is fed by a birth
+hook in `driftline-core`, is never hashed or checkpointed, and is rebuilt by running the
+same seeded world again. `driftline-core` does not depend on it, so the wasm32 build is
+unchanged.
+
+**The hook.** `World::step_observed(ticks, &mut |tick, record| ..)` calls the observer for
+every birth, in commit order, with a `BirthRecord { tile, parent, parent_b, child,
+born }`. `born` is `Some(NewGenotype { hash, genome })` exactly when the child is the
+only living organism of its genotype: the genome is new, or had died out and came back.
+The record borrows the genotype table for the call, so an observer
+copies what it keeps; core allocates nothing for it. `World::step`, `serial_commit` and
+`commit_births` call the same code with a no-op observer. `parent_b` is `None` until sexual
+reproduction exists.
+
+```rust
+let mut world = World::new(seed, &rules, 3, 60)?;
+let mut telemetry = Telemetry::new(&world, TelemetryConfig::default());
+telemetry.run(&mut world, 1_000);
+let store = TelemetryStore::build(&telemetry, QueryLimits::default())?;
+let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDER BY tick")?;
+```
+
+- **Events** (`SimEvent`, integers only): `GenotypeCreated`, `GenotypeExtinct`,
+  `SpeciesFounded`, `Abiogenesis`, `Perturbation`, `EpochTransition`, in one ordered log.
+  A run emits `GenotypeCreated` today (founders at tick 0, then every genotype that enters the tree).
+  `GenotypeExtinct` is emitted by `GenotypeTree::on_release`, which nothing calls until
+  death exists. The other four are stored and queryable, but the mechanics that produce
+  them are not built yet; they enter the log through `GenotypeTree::record`.
+- **Genotype tree.** Each node keeps its hash, genome, parents, origin, live count, peak
+  abundance and last-seen tick; `genome(id)` and `genome_by_hash(hash)` read genomes. An
+  extinct node with no children in the tree is folded into an `ExtinctCladeSummary` unless
+  it peaked at `keep_abundance` or lived `keep_ticks`; an extinct ancestor of a living
+  node is never removed.
+- **Census.** Every `census_interval` ticks, one `(tick, tile, genotype, tier, count)` row
+  per tile and genotype, zero counts left out. The latest `hot_ticks` ticks stay whole;
+  older rows keep one sample per `macro_ticks`.
+- **Defaults** are placeholders; their values and what will replace them are in
+  `TelemetryConfig` (`crates/driftline-telemetry/src/lib.rs`).
+- **The store** is in-process DuckDB with the tables `genotypes`, `census`, `events` and
+  `extinct_clades` (genomes stay in the tree). It is loaded, then sealed:
+  `enable_external_access` is off (no file or network reads, `COPY`, `ATTACH`, or
+  extension install or load), memory and threads are capped, and `lock_configuration` is
+  on. `query` accepts exactly one `SELECT` (or `WITH ... SELECT`) as DuckDB's parser sees it,
+  and fails with `NotReadOnly`, `RowLimit` (10 000 rows), `Timeout` (5 s, by interrupting
+  the connection), `Memory` (256 MB) or `Db`.
+
+DuckDB is bundled and compiled from C++ source: the first build takes several minutes,
+and every build needs a C++ compiler (`g++` or `clang++`). CI builds it in each job that
+builds the workspace, on x86_64 and ARM64.
 
 ## Organism storage and the spatial grid
 

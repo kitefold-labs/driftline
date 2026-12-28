@@ -14,7 +14,7 @@ use crate::controller::ControllerState;
 use crate::fx::FRAC_BITS;
 use crate::genotypes::GenotypeTable;
 use crate::grid::SpatialGrid;
-use crate::lifecycle::{PendingBirth, commit_births, resolve};
+use crate::lifecycle::{BirthRecord, PendingBirth, commit_births_with, resolve};
 use crate::micro::{MicroPatch, SIDE};
 use crate::organisms::Organisms;
 use crate::rules::Rules;
@@ -170,19 +170,35 @@ pub fn tick<'a>(tile: &'a mut Tile, ctx: &TickContext<'_>) -> &'a [PendingBirth]
     &tile.births
 }
 
-/// The serial commit step: applies the births of every tile with [`commit_births`], in
+/// The serial commit step: applies the births of every tile with [`crate::commit_births`], in
 /// slice order. `tiles` must be in `TileId` order, and every tile's [`tick`] must have
 /// returned. Identifier assignment then never depends on which thread stepped which tile.
 ///
 /// # Panics
-/// As [`commit_births`] does.
+/// As [`crate::commit_births`] does.
 pub fn serial_commit(tiles: &mut [Tile], genotypes: &mut GenotypeTable, next_entity_id: &mut u64) {
-    for tile in tiles {
-        commit_births(
+    serial_commit_with(tiles, genotypes, next_entity_id, &mut |_| {});
+}
+
+/// [`serial_commit`] that reports every birth to `observe`, with the tile's index in
+/// slice order.
+///
+/// # Panics
+/// As [`serial_commit`] does, or if there are more than `u16::MAX + 1` tiles.
+pub fn serial_commit_with(
+    tiles: &mut [Tile],
+    genotypes: &mut GenotypeTable,
+    next_entity_id: &mut u64,
+    observe: &mut impl FnMut(&BirthRecord<'_>),
+) {
+    for (index, tile) in tiles.iter_mut().enumerate() {
+        commit_births_with(
             &mut tile.organisms,
             &mut tile.births,
             genotypes,
             next_entity_id,
+            u16::try_from(index).expect("tile index fits u16"),
+            observe,
         );
     }
 }

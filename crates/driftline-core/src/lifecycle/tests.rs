@@ -388,3 +388,30 @@ fn retain_adds_a_live_organism_without_a_new_entry() {
 fn retain_of_an_unknown_genotype_panics() {
     GenotypeTable::new().retain(GenotypeId(0));
 }
+
+#[test]
+fn a_genotype_that_died_out_is_reported_again_when_it_comes_back() {
+    let rows: Vec<Organism> = (0..2).map(|id| org(id, DIVIDER, RICH)).collect();
+    let mut w = World::new(8, rules(8, 8, 2, 0), &rows);
+    assert_eq!(
+        w.genotypes.count(GenotypeId(SITTER)),
+        0,
+        "in the table, extinct"
+    );
+    assert_eq!(w.resolve(), [0, 1]);
+    let sitter = w.genotypes.get(GenotypeId(SITTER)).unwrap().genome.clone();
+    for birth in &mut w.tile.births {
+        birth.genome = Some(sitter.clone());
+    }
+    let mut reported = Vec::new();
+    commit_births_with(
+        &mut w.tile.organisms,
+        &mut w.tile.births,
+        &mut w.genotypes,
+        &mut w.next_entity_id,
+        0,
+        &mut |r| reported.push((r.child.0, r.born.map(|b| *b.hash))),
+    );
+    // Only the first child brings it back; the second joins a living genotype.
+    assert_eq!(reported, [(SITTER, Some(sitter.hash())), (SITTER, None)]);
+}
