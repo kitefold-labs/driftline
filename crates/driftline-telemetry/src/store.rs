@@ -211,13 +211,6 @@ impl TelemetryStore {
         }
     }
 
-    /// Runs `sql` on the connection without the statement check, to prove in tests that
-    /// DuckDB's own lock holds.
-    #[doc(hidden)]
-    pub fn raw(&self, sql: &str) -> Result<(), String> {
-        self.conn.execute_batch(sql).map_err(|e| e.to_string())
-    }
-
     fn run(&self, sql: &str) -> Result<QueryResult, QueryError> {
         let db = |e: duckdb::Error| QueryError::Db(e.to_string());
         let mut stmt = self.conn.prepare(sql).map_err(db)?;
@@ -400,3 +393,6 @@ fn load(conn: &Connection, t: &Telemetry) -> duckdb::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

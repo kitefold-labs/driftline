@@ -93,20 +93,6 @@ fn file_and_network_reads_fail() {
 }
 
 #[test]
-fn the_configuration_is_locked_even_without_the_statement_check() {
-    let s = store(QueryLimits::default());
-    // `query` refuses SET, so go around it to prove DuckDB's own lock holds.
-    for sql in [
-        "SET enable_external_access = true",
-        "SET lock_configuration = false",
-        "SET memory_limit = '8GB'",
-    ] {
-        let err = s.raw(sql).expect_err(sql);
-        assert!(err.contains("locked"), "{sql}: {err}");
-    }
-}
-
-#[test]
 fn more_rows_than_the_cap_is_an_error_and_exactly_the_cap_is_not() {
     let s = store(QueryLimits {
         max_rows: 5,
