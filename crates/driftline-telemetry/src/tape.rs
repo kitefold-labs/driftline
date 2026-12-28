@@ -225,10 +225,16 @@ impl TapeRecorder {
         Self::default()
     }
 
-    /// Counts one birth. Births arrive in commit order, so a group ends when the tick or
-    /// tile changes.
+    /// Counts one birth, as sexual if it has a second parent. Births arrive in commit
+    /// order, so a group ends when the tick or tile changes.
     pub fn observe(&mut self, tick: u64, record: &BirthRecord<'_>) {
-        self.count(tick, record.tile, |c| &mut c.asexual_births);
+        self.count(tick, record.tile, |c| {
+            if record.parent_b.is_some() {
+                &mut c.sexual_births
+            } else {
+                &mut c.asexual_births
+            }
+        });
     }
 
     /// Counts one death, into the row of the same `(tick, tile)` as that tile's births.
@@ -237,20 +243,14 @@ impl TapeRecorder {
     }
 
     fn count(&mut self, tick: u64, tile: u16, column: impl FnOnce(&mut Counts) -> &mut u32) {
-        if !self
-            .open
-            .as_ref()
-            .is_some_and(|(t, l, _)| *t == tick && *l == tile)
-        {
+        if !matches!(self.open, Some((t, l, _)) if t == tick && l == tile) {
             self.flush();
-            self.open = Some((tick, tile, Counts::default()));
         }
-        if let Some((_, _, counts)) = &mut self.open {
-            let n = column(counts);
-            match n.checked_add(1) {
-                Some(next) => *n = next,
-                None => self.error = self.error.or(Some(TapeError::Overflow)),
-            }
+        let (_, _, counts) = self.open.get_or_insert((tick, tile, Counts::default()));
+        let n = column(counts);
+        match n.checked_add(1) {
+            Some(next) => *n = next,
+            None => self.error = self.error.or(Some(TapeError::Overflow)),
         }
     }
 

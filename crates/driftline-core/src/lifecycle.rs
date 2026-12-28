@@ -35,7 +35,7 @@ pub struct PendingBirth {
     pub genome: Option<Genome>,
 }
 
-/// A genotype that a birth added to the table, borrowed from it for one observer call.
+/// A genotype that a birth brought to life, borrowed from the table for one observer call.
 #[derive(Debug, Clone, Copy)]
 pub struct NewGenotype<'a> {
     /// BLAKE3 of the genome.
@@ -57,9 +57,8 @@ pub struct BirthRecord<'a> {
     pub parent_b: Option<GenotypeId>,
     /// The child's genotype.
     pub child: GenotypeId,
-    /// Whether the child's genome was new to the table.
-    pub is_new: bool,
-    /// The new genotype; `Some` exactly when `is_new`.
+    /// The child's genotype; `Some` exactly when the child is its only living organism: the
+    /// genome is new to the table, or had died out and came back.
     pub born: Option<NewGenotype<'a>>,
     /// The species this birth founded. When `Some`, `born` is `Some` and its `species` is
     /// the same value.
@@ -262,23 +261,20 @@ pub fn commit_births_with(
                 parent.p - child.p,
             );
             let parent_genotype = GenotypeId(parent.genotype);
-            let (genotype, is_new, founded) = if let Some(genome) = birth.genome {
-                let before = genotypes.len();
-                let (id, founded) = genotypes.intern_child(genome, parent_genotype);
-                (id, genotypes.len() > before, founded)
+            let (genotype, founded) = if let Some(genome) = birth.genome {
+                genotypes.intern_child(genome, parent_genotype)
             } else {
                 genotypes.retain(parent_genotype);
-                (parent_genotype, false, None)
+                (parent_genotype, None)
             };
             observe(&BirthRecord {
                 tile,
                 parent: parent_genotype,
                 parent_b: None,
                 child: genotype,
-                is_new,
                 born: genotypes
                     .get(genotype)
-                    .filter(|_| is_new)
+                    .filter(|g| g.live_count == 1)
                     .map(|g| NewGenotype {
                         hash: &g.hash,
                         genome: &g.genome,

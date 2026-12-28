@@ -67,7 +67,6 @@ fn step_observed_reports_every_birth_and_matches_step() {
     world.step_observed(6, &mut |tick, r| {
         assert!((1..=6).contains(&tick) && r.tile < 3);
         births += 1;
-        assert_eq!(r.born.is_some(), r.is_new);
         assert!(r.parent_b.is_none());
         if let Some(born) = r.born {
             new += 1;

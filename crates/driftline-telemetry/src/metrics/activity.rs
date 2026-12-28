@@ -19,8 +19,7 @@
 //! receives the shadow's deaths through `on_release`. Such a tree must be built with
 //! `TelemetryConfig.keep_abundance = 1`, and fed deaths and births in the order the
 //! shadow's sink delivers them. With the normal config the tree can prune an extinct
-//! genotype, and a later birth of the same genome (`is_new` false, no genome in the record)
-//! panics. With `keep_abundance = 1` every extinct node stays, with its genome. The cost: a
+//! genotype, and its genes are then missing for the snapshots it appears in. With `keep_abundance = 1` every extinct node stays, with its genome. The cost: a
 //! shadow tree keeps every genome of its run in memory, once per seed running in parallel.
 
 use std::collections::BTreeMap;

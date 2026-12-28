@@ -84,7 +84,6 @@ pub(crate) struct OwnedBirth {
     parent: GenotypeId,
     parent_b: Option<GenotypeId>,
     child: GenotypeId,
-    is_new: bool,
     born: Option<([u8; 32], Genome, SpeciesId)>,
     founded: Option<SpeciesId>,
 }
@@ -96,7 +95,6 @@ impl OwnedBirth {
             parent: record.parent,
             parent_b: record.parent_b,
             child: record.child,
-            is_new: record.is_new,
             born: record.born.map(|b| (*b.hash, b.genome.clone(), b.species)),
             founded: record.founded,
         }
@@ -110,7 +108,6 @@ impl OwnedBirth {
                 parent: self.parent,
                 parent_b: self.parent_b,
                 child: self.child,
-                is_new: self.is_new,
                 born: self
                     .born
                     .as_ref()
