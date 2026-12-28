@@ -77,6 +77,27 @@ fn created_events_are_emitted_for_founders_then_births_with_real_hashes() {
 }
 
 #[test]
+fn telemetry_started_on_a_world_under_way_dates_its_roots_to_that_tick() {
+    let mut world = common::world(7);
+    world.step(1);
+    let mut telemetry = Telemetry::new(&world, config());
+    let roots = usize::try_from(world.state().genotypes.len()).expect("fits");
+    telemetry.run(&mut world, 7);
+    let created: Vec<_> = telemetry
+        .tree()
+        .events()
+        .iter()
+        .map(|e| match e {
+            SimEvent::GenotypeCreated { tick, parent_a, .. } => (*tick, parent_a.is_none()),
+            other => panic!("only creations are emitted by a run: {other:?}"),
+        })
+        .collect();
+    assert!(created.len() > roots, "the run must create genotypes");
+    assert!(created[..roots].iter().all(|c| *c == (1, true)));
+    assert!(created[roots..].iter().all(|c| c.0 > 1 && !c.1));
+}
+
+#[test]
 fn census_is_sampled_on_the_interval_and_sums_to_the_population() {
     let (world, telemetry) = run(7, 8);
     let rows = telemetry.census();
