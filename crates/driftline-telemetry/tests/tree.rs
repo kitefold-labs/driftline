@@ -34,7 +34,6 @@ fn born(tree: &mut GenotypeTree, tick: u64, parent: u32, child: u32) {
             parent: GenotypeId(parent),
             parent_b: None,
             child: GenotypeId(child),
-            is_new: true,
             born: Some(NewGenotype {
                 hash: &hash,
                 genome: &g,
@@ -52,7 +51,6 @@ fn copy(tree: &mut GenotypeTree, tick: u64, id: u32) {
             parent: GenotypeId(id),
             parent_b: None,
             child: GenotypeId(id),
-            is_new: false,
             born: None,
         },
     );

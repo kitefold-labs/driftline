@@ -201,7 +201,7 @@ same seeded world again. `driftline-core` does not depend on it, so the wasm32 b
 unchanged.
 
 **The hook.** `World::step_observed(ticks, &mut |tick, record| ..)` calls the observer for
-every birth, in commit order, with a `BirthRecord { tile, parent, parent_b, child, is_new,
+every birth, in commit order, with a `BirthRecord { tile, parent, parent_b, child,
 born }`. `born` is `Some(NewGenotype { hash, genome })` exactly when the child's genome is
 new to the table. The record borrows the genotype table for the call, so an observer
 copies what it keeps; core allocates nothing for it. `World::step`, `serial_commit` and

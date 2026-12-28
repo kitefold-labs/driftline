@@ -54,9 +54,7 @@ pub struct BirthRecord<'a> {
     pub parent_b: Option<GenotypeId>,
     /// The child's genotype.
     pub child: GenotypeId,
-    /// Whether the child's genome was new to the table.
-    pub is_new: bool,
-    /// The new genotype; `Some` exactly when `is_new`.
+    /// The child's genotype; `Some` exactly when its genome was new to the table.
     pub born: Option<NewGenotype<'a>>,
 }
 
@@ -239,7 +237,6 @@ pub fn commit_births_with(
                 parent: parent_genotype,
                 parent_b: None,
                 child: genotype,
-                is_new,
                 born: genotypes
                     .get(genotype)
                     .filter(|_| is_new)
