@@ -17,8 +17,8 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
 > a four-phase tick with division and mutation, the canonical encoding with checkpoints and
-> the world-state hash, a seeded `World`, and the `driftline-cli` `run` and `bench` commands
-> exist; the rest of the simulation kernel
+> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, and the
+> `driftline-cli` `run`, `bench` and `serve` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
 
@@ -55,6 +55,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 ci/check-no-platform-cfg.sh  # fails on a platform-specific cfg in driftline-core
 ci/check-lints.sh          # proves each determinism lint rejects a violation
 ci/check-wasm-no-i128.sh   # needs the wasm32-unknown-unknown target and clang; fails on 128-bit arithmetic
+ci/check-proto-no-float.sh # fails on a float or double in proto/ (--self-test proves it bites)
+buf lint proto             # the schema lint; ci/check-proto-breaking.sh compares with main
 ci/coverage.sh             # runs the tests; fails below 95% line coverage (--html for a report)
 ```
 
@@ -163,6 +165,33 @@ rules, in which the tile is full at 5,000 organisms, the baseline with a note of
 it was recorded on, and `profile.md`, which records the measured speed against the design
 target and where the time goes. To record a new baseline after an intended change, run the
 command without `--baseline` on the CI runner type and save its output.
+
+## Schemas and the server
+
+`proto/driftline/v1/` holds the Protobuf schemas, the stable contract
+(`ObservationService`, `WorldControlService`, `ExperimentService`), managed by
+[buf](https://buf.build/docs/installation). Fixed-point values travel as raw `sfixed32` or
+`sfixed64` bits; `float` and `double` are rejected by `ci/check-proto-no-float.sh`. The
+`driftline-proto` crate generates the Rust types and services from them during
+`cargo build`, so **`buf` must be on `PATH`** to build the workspace. Nothing generated is
+committed, and `driftline-core` does not depend on it.
+
+```sh
+cargo run --release -p driftline-cli -- serve path/to/rules.toml --seed 1 [--listen ADDR]
+```
+
+`serve` builds the same seeded world as `run` and serves it on one port that speaks Connect,
+gRPC and gRPC-Web (default `127.0.0.1:8650`; it prints `listening on <address>` and stops
+on ctrl-c). The world ticks on its own thread at 20 ticks/s. `grpc.health.v1.Health/Check`
+answers `SERVING` for `""` and for each of the three services. `GetStateHash` returns the
+last tick and its state hash; every other method answers `unimplemented` until the work
+that owns it lands.
+
+**A slow client cannot delay a tick.** The tick thread owns the `World` and publishes
+`{tick, hash}` through a `tokio::sync::watch` channel that never waits for a reader.
+Network tasks read only that snapshot. Streams added later must read from a bounded
+`tokio::sync::broadcast` channel, where a lagging reader drops messages instead of making
+the sender wait.
 
 ## Organism storage and the spatial grid
 

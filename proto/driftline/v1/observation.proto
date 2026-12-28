@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package driftline.v1;
+
+// Read-only views of the live world. Streams for display are quantized and lossy by
+// design and are never used to reconstruct state; every other message carries exact
+// state: fixed-point values as raw bits (sfixed32 for Fx, sfixed64 for Wide), never
+// float or double.
+service ObservationService {
+  // Entity deltas inside a viewport of one tile.
+  rpc StreamTileDeltas(StreamTileDeltasRequest) returns (stream StreamTileDeltasResponse);
+  // Per-tile summaries, once per meso tick.
+  rpc StreamMacroSummary(StreamMacroSummaryRequest) returns (stream StreamMacroSummaryResponse);
+  // One organism, for the inspector.
+  rpc GetOrganism(GetOrganismRequest) returns (GetOrganismResponse);
+  // A genome by the BLAKE3 hash of its canonical encoding.
+  rpc GetGenomeByHash(GetGenomeByHashRequest) returns (GetGenomeByHashResponse);
+  // The tick and state hash of the world as last published.
+  rpc GetStateHash(GetStateHashRequest) returns (GetStateHashResponse);
+}
+
+message StreamTileDeltasRequest {
+  // TileId: the tile's index in world order.
+  uint32 tile_id = 1;
+  // Viewport corners in quantized units (u16 coordinates), inclusive.
+  uint32 x_min = 2;
+  uint32 y_min = 3;
+  uint32 x_max = 4;
+  uint32 y_max = 5;
+}
+
+message StreamTileDeltasResponse {
+  uint64 tick = 1;
+  repeated EntityDelta changed = 2;
+  repeated uint64 removed_entity_ids = 3;
+}
+
+// One organism as drawn: quantized and lossy.
+message EntityDelta {
+  uint64 entity_id = 1;
+  // Quantized u16 coordinates.
+  uint32 x = 2;
+  uint32 y = 3;
+  // Quantized heading.
+  uint32 heading = 4;
+  // Species colour as 0xRRGGBB.
+  uint32 species_color = 5;
+}
+
+message StreamMacroSummaryRequest {}
+
+message StreamMacroSummaryResponse {
+  uint64 tick = 1;
+  repeated TileSummary tiles = 2;
+}
+
+// One tile at planetary zoom: quantized and lossy.
+message TileSummary {
+  uint32 tile_id = 1;
+  // Dominant species colour as 0xRRGGBB.
+  uint32 dominant_species_color = 2;
+  // Quantized to 8 bits, 0 to 255.
+  uint32 temperature = 3;
+  uint32 elevation = 4;
+}
+
+message GetOrganismRequest {
+  uint64 entity_id = 1;
+}
+
+message GetOrganismResponse {
+  uint64 entity_id = 1;
+  uint32 tile_id = 2;
+  // Raw Fx bits (I16F16).
+  sfixed32 x = 3;
+  sfixed32 y = 4;
+  sfixed32 energy = 5;
+  sfixed32 carbon = 6;
+  sfixed32 nitrogen = 7;
+  sfixed32 phosphorus = 8;
+  // 32-byte BLAKE3 hash of the organism's genome.
+  bytes genome_hash = 9;
+}
+
+message GetGenomeByHashRequest {
+  // 32-byte BLAKE3 hash.
+  bytes hash = 1;
+}
+
+message GetGenomeByHashResponse {
+  // The genome's canonical encoding.
+  bytes genome = 1;
+}
+
+message GetStateHashRequest {}
+
+message GetStateHashResponse {
+  uint64 tick = 1;
+  // 32-byte BLAKE3 hash of the canonical encoding of the world state.
+  bytes hash = 2;
+}

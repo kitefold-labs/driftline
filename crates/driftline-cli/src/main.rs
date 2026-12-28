@@ -1,7 +1,11 @@
 //! Driftline server and headless runner. For now it validates rules files, runs a seeded
-//! world to its state hash, and benchmarks that run against a recorded baseline.
+//! world to its state hash, benchmarks that run against a recorded baseline, and serves
+//! a seeded world over `ConnectRPC`.
+
+mod serve;
 
 use std::fmt::Write;
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -12,9 +16,10 @@ use serde::{Deserialize, Serialize};
 const USAGE: &str = "\
 usage: driftline-cli validate-rules <rules.toml>
        driftline-cli run <rules.toml> --seed N --ticks N
-       driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]";
+       driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]
+       driftline-cli serve <rules.toml> --seed N [--listen ADDR]   (default 127.0.0.1:8650)";
 
-/// Tiles in the world `run` and `bench` build: one 128x128 patch.
+/// Tiles in the world `run`, `bench` and `serve` build: one 128x128 patch.
 // shortcut: the world's shape is fixed, so a rules file must allow 5,000 organisms per
 // tile; add options for the shape when a run needs another one.
 const TILES: u16 = 1;
@@ -79,7 +84,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Failure::Usage(String::new()));
     };
-    if !["validate-rules", "run", "bench"].contains(&command.as_str()) {
+    if !["validate-rules", "run", "bench", "serve"].contains(&command.as_str()) {
         return Err(Failure::Usage(format!("unknown command `{command}`")));
     }
     let Some((path, options)) = rest.split_first() else {
@@ -96,6 +101,19 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
 
     let mut options = Options::parse(options).map_err(Failure::Usage)?;
     let seed = options.required("--seed").map_err(Failure::Usage)?;
+    if command == "serve" {
+        let listen = options.take("--listen").map_err(Failure::Usage)?;
+        options.finish().map_err(Failure::Usage)?;
+        let listen = listen.unwrap_or(serve::DEFAULT_LISTEN);
+        let listen: SocketAddr = listen.parse().map_err(|_| {
+            Failure::Usage(format!(
+                "--listen must be an address like {}, not `{listen}`",
+                serve::DEFAULT_LISTEN
+            ))
+        })?;
+        let rules = load_rules(path)?;
+        return serve::run(new_world(path, &rules, seed)?, listen).map_err(Failure::Failed);
+    }
     let ticks = options.required("--ticks").map_err(Failure::Usage)?;
     if command == "run" {
         options.finish().map_err(Failure::Usage)?;
@@ -192,11 +210,15 @@ fn load_baseline(path: &str) -> Result<Baseline, Failure> {
     serde_json::from_str(&text).map_err(|e| Failure::Failed(format!("{path}: {e}")))
 }
 
+/// Builds the world `run`, `bench` and `serve` use from `seed`.
+fn new_world(path: &str, rules: &Rules, seed: u64) -> Result<World, Failure> {
+    World::new(seed, rules, TILES, ORGANISMS).map_err(|e| Failure::Failed(format!("{path}: {e}")))
+}
+
 /// Builds the world from `seed`, runs `ticks` ticks and returns the state hash and the
 /// nanoseconds the ticks took. Building the world is not timed.
 fn simulate(path: &str, rules: &Rules, seed: u64, ticks: u64) -> Result<([u8; 32], u128), Failure> {
-    let mut world = World::new(seed, rules, TILES, ORGANISMS)
-        .map_err(|e| Failure::Failed(format!("{path}: {e}")))?;
+    let mut world = new_world(path, rules, seed)?;
     let start = Instant::now();
     world.step(ticks);
     let nanos = start.elapsed().as_nanos();

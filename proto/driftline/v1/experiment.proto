@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package driftline.v1;
+
+// Headless experiments and analysis, for research pipelines and AI agents.
+service ExperimentService {
+  // Runs the same world for several seeds and reports each final state hash.
+  rpc RunHeadlessSweep(RunHeadlessSweepRequest) returns (RunHeadlessSweepResponse);
+  // Compares a run with its neutral shadow run.
+  rpc RunShadowControl(RunShadowControlRequest) returns (RunShadowControlResponse);
+  // Runs a read-only SQL query over the phylogeny.
+  rpc QueryPhylogenySql(QueryPhylogenySqlRequest) returns (QueryPhylogenySqlResponse);
+  // The evolutionary-health measures of the run (ecological health, not liveness).
+  rpc GetHealthMatrix(GetHealthMatrixRequest) returns (GetHealthMatrixResponse);
+}
+
+message RunHeadlessSweepRequest {
+  repeated uint64 seeds = 1;
+  uint64 ticks = 2;
+  // Changes to the rules, as TOML.
+  string rules_diff_toml = 3;
+}
+
+message RunHeadlessSweepResponse {
+  repeated SweepResult results = 1;
+}
+
+message SweepResult {
+  uint64 seed = 1;
+  // 32-byte state hash after the last tick.
+  bytes hash = 2;
+}
+
+message RunShadowControlRequest {
+  uint64 seed = 1;
+  uint64 ticks = 2;
+}
+
+message RunShadowControlResponse {
+  // True if the shadow's population matches the live run on every tape row.
+  bool matches = 1;
+  // The first mismatch, if there is one.
+  string first_mismatch = 2;
+}
+
+message QueryPhylogenySqlRequest {
+  string sql = 1;
+}
+
+message QueryPhylogenySqlResponse {
+  repeated string columns = 1;
+  repeated SqlRow rows = 2;
+}
+
+// One result row; each cell is its value as text.
+message SqlRow {
+  repeated string cells = 1;
+}
+
+message GetHealthMatrixRequest {}
+
+message GetHealthMatrixResponse {
+  repeated HealthMeasure measures = 1;
+}
+
+message HealthMeasure {
+  string name = 1;
+  // Raw Wide bits.
+  sfixed64 value = 2;
+}

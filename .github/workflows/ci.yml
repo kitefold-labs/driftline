@@ -20,6 +20,10 @@ jobs:
           - { arch: arm64, os: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
       # Installs the toolchain pinned in rust-toolchain.toml.
       - run: rustup toolchain install
       - run: cargo fmt --all --check
@@ -46,11 +50,35 @@ jobs:
           - { arch: arm64, os: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
       - run: rustup toolchain install
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
       # Release run proves overflow still panics with optimisations on.
       - run: cargo test --workspace --locked --release
+
+  proto:
+    name: proto
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The breaking check compares with the base branch's history.
+          fetch-depth: 0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
+      - run: buf lint proto
+      - name: Schemas do not break the base branch
+        run: ci/check-proto-breaking.sh origin/${{ github.base_ref || 'main' }}
+      - name: No float or double in the schemas
+        run: ci/check-proto-no-float.sh
+      - name: The float check rejects its violation fixture
+        run: ci/check-proto-no-float.sh --self-test
 
   wasm:
     name: wasm32
@@ -72,6 +100,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
       - run: rustup toolchain install
       - run: rustup component add llvm-tools-preview
       # A prebuilt binary, instead of compiling it from source on every run.
@@ -86,6 +118,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
       - run: rustup toolchain install
       - run: cargo build --release --locked -p driftline-cli
       # The baseline's speed was recorded on this runner type; the CPU model is printed
