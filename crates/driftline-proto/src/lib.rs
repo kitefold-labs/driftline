@@ -2,8 +2,8 @@
 //! build time by `build.rs` (it needs `buf` on `PATH`). `driftline-core` never depends
 //! on this crate.
 
-/// Generated code, which cannot meet the workspace's doc and style lints. Every other
-/// workspace lint still applies.
+/// Generated code, which cannot meet the workspace's doc and style lints. Allowing
+/// `clippy::pedantic` also allows its deny-level `cast_*` lints in this module.
 #[allow(
     missing_docs,
     unreachable_pub,

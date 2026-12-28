@@ -4,7 +4,7 @@
 mod common;
 
 use common::{genome, world};
-use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable};
+use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
 use driftline_telemetry::metrics::activity::component_activity;
 use driftline_telemetry::metrics::modes::modes;
 use driftline_telemetry::metrics::{Catalog, CensusBuilder, MetricsError, shadow_tree_config};
@@ -299,7 +299,7 @@ fn a_shadow_tree_keeps_a_genotype_that_dies_out_and_is_born_again() {
         0,
         "extinct, still kept"
     );
-    // The core table still has it, so its next birth has no genome in the record.
+    // The core table keeps the extinct genotype and reports it again when it comes back.
     tree.on_birth(
         2,
         &BirthRecord {
@@ -307,8 +307,11 @@ fn a_shadow_tree_keeps_a_genotype_that_dies_out_and_is_born_again() {
             parent: ids[0],
             parent_b: None,
             child: ids[1],
-            is_new: false,
-            born: None,
+            born: Some(NewGenotype {
+                hash: &genomes[1].hash(),
+                genome: &genomes[1],
+                species: SpeciesId(0),
+            }),
             founded: None,
         },
     );
