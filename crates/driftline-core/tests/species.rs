@@ -81,7 +81,7 @@ fn distance_has_exact_raw_values() {
     let a = Genome::new(vec![gene(1, 0)]).unwrap();
     let b = Genome::new(vec![gene(1, 1)]).unwrap();
     assert_eq!(raw(genetic_distance(&a, &b)), 65_536 / 64);
-    // Same gene, kind differs in bit 0 (Armor = 4, Adhesion = 10 differ in 3 bits).
+    // Same gene, kind differs in 3 bits (Armor = 4, Adhesion = 10).
     let c = Genome::new(vec![
         Gene::new(HomologyId(1), GeneKind::Adhesion, Condition::Always, 0).unwrap(),
     ])
