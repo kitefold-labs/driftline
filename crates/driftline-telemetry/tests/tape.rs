@@ -79,7 +79,11 @@ fn meso_replay_uses_every_meso_column() {
         abiogenesis: 100, // Micro only
     };
     tape.record(2, 0, Tier::Meso, c).unwrap();
-    tape.record(2, 0, Tier::Micro, births(50)).unwrap_err(); // out of order: Micro < Meso
+    // Micro < Meso
+    assert_eq!(
+        tape.record(2, 0, Tier::Micro, births(50)),
+        Err(TapeError::OutOfOrder)
+    );
     // 0 + (1+2+4+8) - (1+3)
     assert_eq!(tape.population(Tier::Meso, 0, 0, 2), Ok(11));
     assert_eq!(tape.population(Tier::Micro, 0, 5, 2), Ok(5));
