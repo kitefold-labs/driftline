@@ -156,7 +156,7 @@ impl TelemetryStore {
     /// [`QueryError::NotReadOnly`] if `sql` is not exactly one `SELECT` or `WITH ... SELECT`
     /// statement; [`QueryError::RowLimit`], [`QueryError::Timeout`] and
     /// [`QueryError::Memory`] when a limit stops it; [`QueryError::Db`] for any other
-    /// DuckDB error, such as a read of a file.
+    /// DuckDB error, such as a syntax error or a read of a file.
     ///
     /// # Panics
     /// If the timer thread panics.
@@ -188,18 +188,23 @@ impl TelemetryStore {
 
     /// Lets DuckDB's own parser decide: `json_serialize_sql` serializes `SELECT` statements
     /// only and reports an error for anything else, including `WITH ... DELETE`. Exactly
-    /// one statement must come back, so `SELECT 1; SELECT 2` is refused too.
+    /// one statement must come back, so `SELECT 1; SELECT 2` is refused too. Text that does
+    /// not parse at all is a [`QueryError::Db`] with the parser's message.
     fn require_select(&self, sql: &str) -> Result<(), QueryError> {
-        let statements: i64 = self
+        let (statements, error_type, message): (i64, Option<String>, Option<String>) = self
             .conn
             .query_row(
-                "SELECT coalesce(json_array_length(json_extract(s, '$.statements')), 0)
+                "SELECT coalesce(json_array_length(json_extract(s, '$.statements')), 0),
+                        json_extract_string(s, '$.error_type'),
+                        json_extract_string(s, '$.error_message')
                  FROM (SELECT json_serialize_sql(?) AS s)",
                 [sql],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .map_err(|e| QueryError::Db(e.to_string()))?;
-        if statements == 1 {
+        if error_type.as_deref() == Some("parser") {
+            Err(QueryError::Db(message.unwrap_or_default()))
+        } else if statements == 1 {
             Ok(())
         } else {
             Err(QueryError::NotReadOnly)

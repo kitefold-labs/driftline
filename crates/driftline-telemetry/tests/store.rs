@@ -58,10 +58,11 @@ fn anything_but_one_select_is_refused() {
 #[test]
 fn a_syntax_error_is_a_database_error() {
     let s = store(QueryLimits::default());
-    assert!(matches!(
-        s.query("SELEC"),
-        Err(QueryError::NotReadOnly | QueryError::Db(_))
-    ));
+    let err = s.query("SELEC").expect_err("does not parse");
+    assert!(
+        matches!(&err, QueryError::Db(m) if m.contains("syntax error")),
+        "{err:?}"
+    );
     assert!(matches!(
         s.query("SELECT * FROM missing"),
         Err(QueryError::Db(_))
