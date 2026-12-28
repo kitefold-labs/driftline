@@ -231,9 +231,8 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 - **Census.** Every `census_interval` ticks, one `(tick, tile, genotype, tier, count)` row
   per tile and genotype, zero counts left out. The latest `hot_ticks` ticks stay whole;
   older rows keep one sample per `macro_ticks`.
-- **Defaults** (placeholders, in `TelemetryConfig`): `keep_abundance` 100, `keep_ticks`
-  10 000, `census_interval` 100, `hot_ticks` 1 000 000, `macro_ticks` 10 000.
-  `macro_ticks` should become the core `MACRO_TICK` once that exists.
+- **Defaults** are placeholders; their values and what will replace them are in
+  `TelemetryConfig` (`crates/driftline-telemetry/src/lib.rs`).
 - **The store** is in-process DuckDB with the tables `genotypes`, `census`, `events` and
   `extinct_clades` (genomes stay in the tree). It is loaded, then sealed:
   `enable_external_access` is off (no file or network reads, `COPY`, `ATTACH`, or
