@@ -377,9 +377,9 @@ does not mate yet: `mate` and `crossover` are tested and exported, but no tick c
   (`Side`) and builds the `Key` with `CROSSOVER_SALT`, which cannot collide with mutation's
   salts. This reading of "from the fitter-provisioned parent" is an interpretation.
 - **Species:** each genotype has a `SpeciesId` and each species a representative, its first
-  genotype. `GenotypeTable::intern` puts a new genome with no parent into the lowest species
-  whose representative is within `tau` (distance `<= tau`), or founds one.
-  `intern_child(genome, parent)`, which `commit_births` uses, keeps the parent's species
+  genotype. `GenotypeTable::intern(genome, tau)` puts a new genome with no parent into the
+  lowest species whose representative is within `tau` (distance `<= tau`), or founds one.
+  `intern_child(genome, parent, tau)`, which `commit_births` uses, keeps the parent's species
   unless the child is strictly farther than `tau` from that species' representative.
   A genome already in the table changes nothing. Species are never removed. Representatives
   stay in the table with their genomes for the whole run, also at live count 0: `release`
@@ -388,8 +388,9 @@ does not mate yet: `mate` and `crossover` are tested and exported, but no tick c
   fixing the representative.
 - **Rules:** `[speciation]` has `tau_speciation`, raw `Fx` bits in `0..=131072` (the
   default in the examples is 16384, 0.25), and `unshared_take_ppm`, `0..=1000000` (500000).
-  Both are placeholders. `tau` is rules, not state: `World::new` sets it on the table, and a
-  table from `GenotypeTable::decode` has `DEFAULT_TAU` (0.25) until `set_tau` is called.
+  Both are placeholders. `tau` is a rule, not state: the table does not store it, and
+  `serial_commit` takes the rules, so a run resumed from a checkpoint uses the `tau` of the
+  rules it is stepped with.
 - **Birth record:** `NewGenotype` has the child's `species`, and `BirthRecord.founded` is
   `Some(species)` exactly when the birth founded one (then `born.species` is the same). An
   observer needs no table access to learn species.

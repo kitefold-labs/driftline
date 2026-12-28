@@ -3,7 +3,7 @@
 mod common;
 
 use common::genome;
-use driftline_core::{BirthRecord, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
+use driftline_core::{BirthRecord, Fx, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
 use driftline_telemetry::{GenotypeTree, SimEvent, TelemetryConfig};
 
 fn config(keep_abundance: u32, keep_ticks: u64) -> TelemetryConfig {
@@ -18,7 +18,7 @@ fn config(keep_abundance: u32, keep_ticks: u64) -> TelemetryConfig {
 fn seeded(live: u32, config: TelemetryConfig) -> GenotypeTree {
     let mut table = GenotypeTable::new();
     for _ in 0..live {
-        table.intern(genome(0));
+        table.intern(genome(0), Fx::from_raw(1 << 14));
     }
     GenotypeTree::from_table(&table, config, |_| 2)
 }

@@ -232,20 +232,15 @@ fn crossover_salt_is_outside_the_mutation_half() {
 
 // --- species in the table -------------------------------------------------------------
 
-fn table(tau: i32) -> GenotypeTable {
-    let mut t = GenotypeTable::new();
-    t.set_tau(Fx::from_raw(tau));
-    t
-}
-
 #[test]
 fn a_child_founds_a_species_only_strictly_beyond_tau() {
     // base has 3 genes, the child adds one: distance 1/4 = 16384 exactly.
     for (tau, founded) in [(16_384, false), (16_383, true), (16_385, false)] {
-        let mut t = table(tau);
-        let parent = t.intern(genome(&[1, 2, 3]));
-        let (child, new) = t.intern_child(genome(&[1, 2, 3, 4]), parent);
-        assert_eq!(new.is_some(), founded, "tau {tau}");
+        let tau = Fx::from_raw(tau);
+        let mut t = GenotypeTable::new();
+        let parent = t.intern(genome(&[1, 2, 3]), tau);
+        let (child, new) = t.intern_child(genome(&[1, 2, 3, 4]), parent, tau);
+        assert_eq!(new.is_some(), founded, "tau {tau:?}");
         assert_eq!(t.get(child).unwrap().species, SpeciesId(u32::from(founded)));
         assert_eq!(t.species_count(), 1 + u32::from(founded));
     }
@@ -253,17 +248,18 @@ fn a_child_founds_a_species_only_strictly_beyond_tau() {
 
 #[test]
 fn a_chain_of_children_crosses_tau_against_the_representative() {
-    let mut t = table(16_384);
-    let a = t.intern(genome(&[1, 2, 3]));
-    let (b, founded) = t.intern_child(genome(&[1, 2, 3, 4]), a);
+    let tau = Fx::from_raw(16_384);
+    let mut t = GenotypeTable::new();
+    let a = t.intern(genome(&[1, 2, 3]), tau);
+    let (b, founded) = t.intern_child(genome(&[1, 2, 3, 4]), a, tau);
     assert_eq!(founded, None);
     // c is 1/5 from its parent b but 2/5 from the representative a.
-    let (c, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5]), b);
+    let (c, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5]), b, tau);
     assert_eq!(founded, Some(SpeciesId(1)));
     assert_eq!(t.get(c).unwrap().species, SpeciesId(1));
     assert_eq!(t.representative(SpeciesId(1)), Some(c));
     // A child of c is measured against c, now the representative of species 1.
-    let (d, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5, 6]), c);
+    let (d, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5, 6]), c, tau);
     assert_eq!(founded, None);
     assert_eq!(t.get(d).unwrap().species, SpeciesId(1));
     assert_eq!(t.get(b).unwrap().species, SpeciesId(0));
@@ -271,13 +267,14 @@ fn a_chain_of_children_crosses_tau_against_the_representative() {
 
 #[test]
 fn a_parentless_genome_joins_the_lowest_species_within_tau() {
-    let mut t = table(40_000);
-    let a = t.intern(genome(&[1, 2, 3]));
-    let b = t.intern(genome(&[4, 5, 6]));
+    let tau = Fx::from_raw(40_000);
+    let mut t = GenotypeTable::new();
+    let a = t.intern(genome(&[1, 2, 3]), tau);
+    let b = t.intern(genome(&[4, 5, 6]), tau);
     assert_eq!(t.get(a).unwrap().species, SpeciesId(0));
     assert_eq!(t.get(b).unwrap().species, SpeciesId(1));
     // Half of its genes are shared with each representative: within tau of both.
-    let z = t.intern(genome(&[1, 2, 3, 4, 5, 6]));
+    let z = t.intern(genome(&[1, 2, 3, 4, 5, 6]), tau);
     assert_eq!(t.get(z).unwrap().species, SpeciesId(0));
     assert_eq!(t.species_count(), 2);
     assert_eq!(t.representative(SpeciesId(2)), None);
@@ -285,14 +282,15 @@ fn a_parentless_genome_joins_the_lowest_species_within_tau() {
 
 #[test]
 fn a_hash_hit_changes_no_species_or_representative() {
-    let mut t = table(0);
-    let a = t.intern(genome(&[1, 2, 3]));
-    let (b, founded) = t.intern_child(genome(&[1, 2, 3, 4]), a);
+    let tau = Fx::from_raw(0);
+    let mut t = GenotypeTable::new();
+    let a = t.intern(genome(&[1, 2, 3]), tau);
+    let (b, founded) = t.intern_child(genome(&[1, 2, 3, 4]), a, tau);
     assert_eq!(founded, Some(SpeciesId(1)));
     // The same genome again, by either path, from any parent.
-    assert_eq!(t.intern_child(genome(&[1, 2, 3, 4]), a), (b, None));
-    assert_eq!(t.intern_child(genome(&[1, 2, 3, 4]), b), (b, None));
-    assert_eq!(t.intern(genome(&[1, 2, 3, 4])), b);
+    assert_eq!(t.intern_child(genome(&[1, 2, 3, 4]), a, tau), (b, None));
+    assert_eq!(t.intern_child(genome(&[1, 2, 3, 4]), b, tau), (b, None));
+    assert_eq!(t.intern(genome(&[1, 2, 3, 4]), tau), b);
     assert_eq!(t.species_count(), 2);
     assert_eq!(t.get(b).unwrap().species, SpeciesId(1));
     assert_eq!(t.count(b), 4);
@@ -301,16 +299,17 @@ fn a_hash_hit_changes_no_species_or_representative() {
 #[test]
 #[should_panic(expected = "unknown parent genotype")]
 fn an_unknown_parent_panics() {
-    table(0).intern_child(genome(&[1]), GenotypeId(0));
+    GenotypeTable::new().intern_child(genome(&[1]), GenotypeId(0), Fx::ZERO);
 }
 
 /// A representative released to 0 keeps its entry, genome and role.
 #[test]
 fn a_released_representative_still_anchors_its_species_and_revives_under_its_id() {
-    let mut t = table(17_000);
+    let tau = Fx::from_raw(17_000);
+    let mut t = GenotypeTable::new();
     let rep_genome = genome(&[1, 2, 3]);
-    let r = t.intern(rep_genome.clone());
-    let (s, _) = t.intern_child(genome(&[1, 2, 3, 4]), r);
+    let r = t.intern(rep_genome.clone(), tau);
+    let (s, _) = t.intern_child(genome(&[1, 2, 3, 4]), r, tau);
     assert_eq!(t.get(s).unwrap().species, SpeciesId(0));
     t.release(r);
     assert_eq!(t.count(r), 0);
@@ -319,16 +318,16 @@ fn a_released_representative_still_anchors_its_species_and_revives_under_its_id(
     // Within tau of the representative (and not of anything else that matters): same species.
     let near = Genome::new(vec![gene(1, 1), gene(2, 0), gene(3, 0), gene(4, 0)]).unwrap();
     assert_eq!(raw(genetic_distance(&near, &rep_genome)), 16_384 + 341);
-    let (n, founded) = t.intern_child(near, s);
+    let (n, founded) = t.intern_child(near, s, tau);
     assert_eq!((t.get(n).unwrap().species, founded), (SpeciesId(0), None));
     // Beyond tau of the representative: a new species.
-    let (f, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5, 6]), s);
+    let (f, founded) = t.intern_child(genome(&[1, 2, 3, 4, 5, 6]), s, tau);
     assert_eq!(founded, Some(SpeciesId(1)));
     assert_eq!(t.get(f).unwrap().species, SpeciesId(1));
 
     // The representative's own genome again: same id and species, count 1, nothing founded.
     let before = t.species_count();
-    assert_eq!(t.intern_child(rep_genome.clone(), s), (r, None));
+    assert_eq!(t.intern_child(rep_genome.clone(), s, tau), (r, None));
     assert_eq!(t.count(r), 1);
     assert_eq!(t.get(r).unwrap().species, SpeciesId(0));
     assert_eq!(t.species_count(), before);
@@ -395,9 +394,10 @@ fn species_that_do_not_add_up_are_rejected_and_extinct_ones_are_not() {
 /// A world state whose only organism carries genotype 1, with genotype 0 the released
 /// representative of species 0.
 fn state_with_released_representative() -> WorldState {
-    let mut genotypes = table(17_000);
-    let r = genotypes.intern(genome(&[1, 2, 3]));
-    let (s, _) = genotypes.intern_child(genome(&[1, 2, 3, 4]), r);
+    let tau = Fx::from_raw(17_000);
+    let mut genotypes = GenotypeTable::new();
+    let r = genotypes.intern(genome(&[1, 2, 3]), tau);
+    let (s, _) = genotypes.intern_child(genome(&[1, 2, 3, 4]), r, tau);
     genotypes.release(r);
     let mut tile = Tile::with_capacity(8);
     let row = Organism {
@@ -429,10 +429,10 @@ fn a_state_with_a_released_representative_round_trips_and_keeps_interning_alike(
 
     // The same mutated child gets the same id and species in both tables.
     let mut original = original;
-    decoded.genotypes.set_tau(Fx::from_raw(17_000));
+    let tau = Fx::from_raw(17_000);
     for g in [genome(&[1, 2, 3, 4, 5, 6]), genome(&[1, 2, 3, 9])] {
         let from = |t: &mut GenotypeTable| {
-            let (id, founded) = t.intern_child(g.clone(), GenotypeId(1));
+            let (id, founded) = t.intern_child(g.clone(), GenotypeId(1), tau);
             (id, t.get(id).unwrap().species, founded)
         };
         assert_eq!(from(&mut original.genotypes), from(&mut decoded.genotypes));

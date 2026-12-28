@@ -348,7 +348,7 @@ impl World {
             .map(|index| founder_genome(seed, index))
             .collect();
         let mut genotypes = GenotypeTable::new();
-        genotypes.set_tau(rules.speciation.tau());
+        let tau = rules.speciation.tau();
         let mut next_entity_id = 0;
         let tiles = (0..tiles)
             .map(|tile_id| {
@@ -373,7 +373,7 @@ impl World {
                         next_entity_id += 1;
                         Organism {
                             id,
-                            genotype: genotypes.intern(genome.clone()).0,
+                            genotype: genotypes.intern(genome.clone(), tau).0,
                             birth_tick: 0,
                             x: fx(draws.below(SIDE << 16)),
                             y: fx(draws.below(SIDE << 16)),
@@ -434,6 +434,7 @@ impl World {
             serial_commit_with(
                 &mut state.tiles,
                 &mut state.genotypes,
+                &self.rules,
                 &mut state.next_entity_id,
                 &mut |record| observe(tick, record),
             );
