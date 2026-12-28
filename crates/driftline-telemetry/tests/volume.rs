@@ -72,8 +72,14 @@ fn the_same_seed_gives_the_same_rows_and_an_export_into_a_missing_dir_fails() {
     assert_eq!(x, y, "the sizes of two same-seed exports");
     let missing = dir.path().join("nope");
     let err = export(&a, &tape_a, &missing).expect_err("no such dir");
-    assert!(err.to_string().starts_with("parquet export failed"), "{err}");
+    assert!(
+        err.to_string().starts_with("parquet export failed"),
+        "{err}"
+    );
     let err = parquet_rows(&missing, "tape").expect_err("no such file");
-    assert!(matches!(err, driftline_telemetry::volume::VolumeError::Db(_)));
+    assert!(matches!(
+        err,
+        driftline_telemetry::volume::VolumeError::Db(_)
+    ));
     assert!(duckdb_version().expect("version").starts_with('v'));
 }

@@ -96,9 +96,8 @@ pub(crate) fn run(
     let volume = volume::export(&telemetry, &tape, dir.path()).map_err(|e| fail(&e))?;
     let total = volume.total();
 
-    let births_in = |c: &driftline_telemetry::Counts| {
-        u64::from(c.asexual_births) + u64::from(c.sexual_births)
-    };
+    let births_in =
+        |c: &driftline_telemetry::Counts| u64::from(c.asexual_births) + u64::from(c.sexual_births);
     let births = tape.rows().iter().map(|r| births_in(&r.counts)).sum();
     let last_birth_tick = tape
         .rows()

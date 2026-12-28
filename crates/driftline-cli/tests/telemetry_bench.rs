@@ -35,19 +35,42 @@ fn u(v: &Value, key: &str) -> u64 {
 #[test]
 fn the_report_has_every_field_and_births_equal_the_growth_of_the_population() {
     let r = report(&[
-        RULES, "--seed", "1", "--ticks", "300", "--tiles", "3", "--organisms", "50",
+        RULES,
+        "--seed",
+        "1",
+        "--ticks",
+        "300",
+        "--tiles",
+        "3",
+        "--organisms",
+        "50",
     ]);
     assert_eq!(r["regime"], "asexual");
     assert_eq!(r["rules"], RULES);
     assert_eq!(
-        (u(&r, "seed"), u(&r, "ticks"), u(&r, "tiles"), u(&r, "organisms")),
+        (
+            u(&r, "seed"),
+            u(&r, "ticks"),
+            u(&r, "tiles"),
+            u(&r, "organisms")
+        ),
         (1, 300, 3, 50)
     );
-    assert_eq!((u(&r, "max_organisms_per_tile"), u(&r, "census_interval")), (200, 100));
+    assert_eq!(
+        (u(&r, "max_organisms_per_tile"), u(&r, "census_interval")),
+        (200, 100)
+    );
 
     let bytes = &r["bytes"];
-    let parts: u64 = ["tape", "census", "events", "tree"].iter().map(|k| u(bytes, k)).sum();
-    assert!(["tape", "census", "events", "tree"].iter().all(|k| u(bytes, k) > 0));
+    let parts: u64 = ["tape", "census", "events", "tree"]
+        .iter()
+        .map(|k| u(bytes, k))
+        .sum();
+    assert!(
+        ["tape", "census", "events", "tree"]
+            .iter()
+            .all(|k| u(bytes, k) > 0)
+    );
     assert_eq!(u(bytes, "total"), parts);
     assert_eq!(u(&r, "bytes_per_tick"), parts / 300);
     assert_eq!(u(&r, "bytes_per_tick_per_tile"), parts / 900);
@@ -56,7 +79,12 @@ fn the_report_has_every_field_and_births_equal_the_growth_of_the_population() {
     let rules = std::fs::read_to_string(RULES).expect("rules");
     let mut world = World::new(1, &rules.parse().expect("rules"), 3, 50).expect("world");
     world.step(300);
-    let population: u64 = world.state().tiles.iter().map(|t| u64::from(t.organisms.len())).sum();
+    let population: u64 = world
+        .state()
+        .tiles
+        .iter()
+        .map(|t| u64::from(t.organisms.len()))
+        .sum();
     let births = u(&r, "births");
     assert!(births > 0);
     assert_eq!(births, population - 150);
@@ -65,7 +93,10 @@ fn the_report_has_every_field_and_births_equal_the_growth_of_the_population() {
 
     // Nothing dies, so nothing is pruned, and every node ever made is still there.
     let (created, retained) = (u(&r, "created"), u(&r, "retained"));
-    assert_eq!((created, u(&r, "pruned"), u(&r, "pruned_ppm")), (retained, 0, 0));
+    assert_eq!(
+        (created, u(&r, "pruned"), u(&r, "pruned_ppm")),
+        (retained, 0, 0)
+    );
     assert!(created > 1);
     assert_eq!(r["rules_hash"].as_str().map(str::len), Some(64));
     assert!(r["duckdb"].as_str().is_some_and(|v| v.starts_with('v')));
@@ -75,19 +106,46 @@ fn the_report_has_every_field_and_births_equal_the_growth_of_the_population() {
 #[test]
 fn a_run_that_starts_full_has_no_births() {
     let r = report(&[
-        RULES, "--seed", "1", "--ticks", "20", "--tiles", "2", "--organisms", "200",
+        RULES,
+        "--seed",
+        "1",
+        "--ticks",
+        "20",
+        "--tiles",
+        "2",
+        "--organisms",
+        "200",
     ]);
     assert_eq!(u(&r, "births"), 0);
     assert!(r["last_birth_tick"].is_null());
-    assert!(u(&r["bytes"], "total") > 0, "the census and events still have rows");
+    assert!(
+        u(&r["bytes"], "total") > 0,
+        "the census and events still have rows"
+    );
 }
 
 #[test]
 fn the_same_seed_twice_gives_the_same_counts() {
-    let args = [RULES, "--seed", "2", "--ticks", "150", "--tiles", "2", "--organisms", "50"];
+    let args = [
+        RULES,
+        "--seed",
+        "2",
+        "--ticks",
+        "150",
+        "--tiles",
+        "2",
+        "--organisms",
+        "50",
+    ];
     let (a, b) = (report(&args), report(&args));
     for key in [
-        "births", "last_birth_tick", "created", "retained", "pruned", "pruned_ppm", "rules_hash",
+        "births",
+        "last_birth_tick",
+        "created",
+        "retained",
+        "pruned",
+        "pruned_ppm",
+        "rules_hash",
     ] {
         assert_eq!(a[key], b[key], "{key}");
     }
@@ -120,7 +178,10 @@ fn a_missing_or_invalid_rules_file_or_world_fails_with_exit_1() {
     let bad = dir.path().join("bad.toml");
     std::fs::write(&bad, "[limits]\n").expect("write");
     let bad = bad.to_str().expect("UTF-8");
-    assert_eq!(bench(&[bad, "--seed", "1", "--ticks", "5"]).status.code(), Some(1));
+    assert_eq!(
+        bench(&[bad, "--seed", "1", "--ticks", "5"]).status.code(),
+        Some(1)
+    );
 
     // More founders than a tile holds.
     let over = bench(&[RULES, "--seed", "1", "--ticks", "5", "--organisms", "201"]);
@@ -130,11 +191,24 @@ fn a_missing_or_invalid_rules_file_or_world_fails_with_exit_1() {
 #[test]
 fn an_unusable_temp_dir_fails_with_exit_1() {
     let out = Command::new(BIN)
-        .args(["telemetry-bench", RULES, "--seed", "1", "--ticks", "5", "--tiles", "1"])
+        .args([
+            "telemetry-bench",
+            RULES,
+            "--seed",
+            "1",
+            "--ticks",
+            "5",
+            "--tiles",
+            "1",
+        ])
         .args(["--organisms", "5"])
         .env("TMPDIR", "/no/such/temp/dir")
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("temp dir"), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("temp dir"),
+        "{}",
+        text(&out.stderr)
+    );
 }

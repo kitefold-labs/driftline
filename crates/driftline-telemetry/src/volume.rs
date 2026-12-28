@@ -106,9 +106,9 @@ pub fn export(
     rows.flush()?;
     for table in TABLES {
         let file = dir.join(format!("{table}.parquet"));
-        let file = file.to_str().ok_or_else(|| {
-            VolumeError::Io(format!("{} is not valid UTF-8", file.display()))
-        })?;
+        let file = file
+            .to_str()
+            .ok_or_else(|| VolumeError::Io(format!("{} is not valid UTF-8", file.display())))?;
         conn.execute_batch(&format!(
             "COPY {table} TO '{}' (FORMAT PARQUET, COMPRESSION ZSTD);",
             file.replace('\'', "''")
@@ -138,7 +138,10 @@ pub fn parquet_rows(dir: &Path, table: &str) -> Result<u64, VolumeError> {
         .to_str()
         .ok_or_else(|| VolumeError::Io(format!("{} is not valid UTF-8", file.display())))?;
     let n: i64 = Connection::open_in_memory()?.query_row(
-        &format!("SELECT count(*) FROM read_parquet('{}')", file.replace('\'', "''")),
+        &format!(
+            "SELECT count(*) FROM read_parquet('{}')",
+            file.replace('\'', "''")
+        ),
         [],
         |r| r.get(0),
     )?;
