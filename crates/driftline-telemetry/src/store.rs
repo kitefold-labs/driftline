@@ -393,6 +393,10 @@ fn load(conn: &Connection, t: &Telemetry) -> duckdb::Result<()> {
             c.last_tick
         ])?;
     }
+    // Dropping an appender flushes it too, but ignores a failure.
+    for appender in [&mut genotypes, &mut census, &mut events, &mut clades] {
+        appender.flush()?;
+    }
     Ok(())
 }
 
