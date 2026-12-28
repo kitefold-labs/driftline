@@ -201,7 +201,7 @@ impl DemographicTape {
 pub struct TapeRecorder {
     tape: DemographicTape,
     /// The `(tick, tile)` group being counted and its births so far.
-    open: Option<(u64, u16, u32)>,
+    open: Option<(u64, u16, Counts)>,
     error: Option<TapeError>,
 }
 
@@ -212,30 +212,31 @@ impl TapeRecorder {
         Self::default()
     }
 
-    /// Counts one birth. Births arrive in commit order, so a group ends when the tick or
-    /// tile changes.
+    /// Counts one birth, as sexual if it has a second parent. Births arrive in commit
+    /// order, so a group ends when the tick or tile changes.
     pub fn observe(&mut self, tick: u64, record: &BirthRecord<'_>) {
-        match &mut self.open {
-            Some((t, tile, n)) if *t == tick && *tile == record.tile => match n.checked_add(1) {
-                Some(next) => *n = next,
-                None => self.error = self.error.or(Some(TapeError::Overflow)),
-            },
-            _ => {
-                self.flush();
-                self.open = Some((tick, record.tile, 1));
-            }
+        if !matches!(self.open, Some((t, tile, _)) if t == tick && tile == record.tile) {
+            self.flush();
+        }
+        let (_, _, counts) = self
+            .open
+            .get_or_insert((tick, record.tile, Counts::default()));
+        let births = if record.parent_b.is_some() {
+            &mut counts.sexual_births
+        } else {
+            &mut counts.asexual_births
+        };
+        match births.checked_add(1) {
+            Some(next) => *births = next,
+            None => self.error = self.error.or(Some(TapeError::Overflow)),
         }
     }
 
     fn flush(&mut self) {
-        if let Some((tick, tile, n)) = self.open.take() {
-            let counts = Counts {
-                asexual_births: n,
-                ..Counts::default()
-            };
-            if let Err(e) = self.tape.record(tick, tile, Tier::Micro, counts) {
-                self.error = self.error.or(Some(e));
-            }
+        if let Some((tick, tile, counts)) = self.open.take()
+            && let Err(e) = self.tape.record(tick, tile, Tier::Micro, counts)
+        {
+            self.error = self.error.or(Some(e));
         }
     }
 

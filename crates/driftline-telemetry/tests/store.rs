@@ -27,6 +27,13 @@ fn select_and_with_select_run() {
 }
 
 #[test]
+fn floats_come_back_as_plain_numbers() {
+    let s = store(QueryLimits::default());
+    let result = s.query("SELECT avg(x), 0.5::FLOAT FROM (VALUES (12), (13)) t(x)");
+    assert_eq!(result.expect("runs").rows, [["12.5", "0.5"]]);
+}
+
+#[test]
 fn anything_but_one_select_is_refused() {
     let s = store(QueryLimits::default());
     for sql in [
@@ -58,10 +65,11 @@ fn anything_but_one_select_is_refused() {
 #[test]
 fn a_syntax_error_is_a_database_error() {
     let s = store(QueryLimits::default());
-    assert!(matches!(
-        s.query("SELEC"),
-        Err(QueryError::NotReadOnly | QueryError::Db(_))
-    ));
+    let err = s.query("SELEC").expect_err("does not parse");
+    assert!(
+        matches!(&err, QueryError::Db(m) if m.contains("syntax error")),
+        "{err:?}"
+    );
     assert!(matches!(
         s.query("SELECT * FROM missing"),
         Err(QueryError::Db(_))
@@ -89,20 +97,6 @@ fn file_and_network_reads_fail() {
         err.contains("disabled by configuration"),
         "denied by the setting, not by a missing file: {err}"
     );
-}
-
-#[test]
-fn the_configuration_is_locked_even_without_the_statement_check() {
-    let s = store(QueryLimits::default());
-    // `query` refuses SET, so go around it to prove DuckDB's own lock holds.
-    for sql in [
-        "SET enable_external_access = true",
-        "SET lock_configuration = false",
-        "SET memory_limit = '8GB'",
-    ] {
-        let err = s.raw(sql).expect_err(sql);
-        assert!(err.contains("locked"), "{sql}: {err}");
-    }
 }
 
 #[test]

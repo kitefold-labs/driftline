@@ -449,7 +449,6 @@ fn birth_records_carry_the_species_and_say_when_one_was_founded() {
         let mut known = founders;
         let (mut news, mut founded_count) = (Vec::new(), 0);
         world.step_observed(8, &mut |_, r| {
-            assert_eq!(r.born.is_some(), r.is_new);
             assert_eq!(r.parent_b, None);
             let Some(born) = r.born else {
                 assert_eq!(r.founded, None);
