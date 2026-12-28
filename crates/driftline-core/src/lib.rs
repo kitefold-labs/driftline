@@ -35,12 +35,14 @@ pub use genome::{Genome, GenomeError};
 pub use genotypes::{Genotype, GenotypeId, GenotypeTable};
 pub use grid::SpatialGrid;
 pub use ledger::{Flux, Ledger, Reservoir, Reservoirs};
-pub use lifecycle::{PendingBirth, commit_births, resolve};
+pub use lifecycle::{
+    BirthRecord, NewGenotype, PendingBirth, commit_births, commit_births_with, resolve,
+};
 pub use micro::MicroPatch;
 pub use mutation::mutate;
 pub use organisms::{Organism, Organisms};
 pub use sense::{Actions, sense_and_decide};
 pub use table::Table;
-pub use tick::{TickContext, Tile, serial_commit, tick};
+pub use tick::{TickContext, Tile, serial_commit, serial_commit_with, tick};
 pub use wide::Wide;
 pub use world::{World, WorldError, WorldState};
