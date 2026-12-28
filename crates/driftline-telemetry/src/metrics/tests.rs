@@ -2,7 +2,7 @@
 //! rank test, and the matrix builder on hand-built runs.
 
 use super::activity::{ComponentActivity, WindowActivity};
-use super::matrix::{Provenance, SeedRun, Verdict, build_matrix};
+use super::matrix::{Component, Measure, Provenance, SeedRun, Verdict, build_matrix};
 use super::modes::{Modes, entropy_q16, log2_q16};
 use super::protocol::{self, RunParams};
 use super::stats::{MAX_PAIRS, lower_median, paired, signed_rank};
@@ -248,10 +248,10 @@ fn a_protocol_matrix_with_a_clear_excess_passes_micro_and_stays_not_available_fo
     assert_eq!(
         rows,
         [
-            (Tier::Micro, "genotype", Verdict::Pass),
-            (Tier::Micro, "gene", Verdict::Pass),
-            (Tier::Meso, "genotype", Verdict::NotAvailable),
-            (Tier::Meso, "gene", Verdict::NotAvailable),
+            (Tier::Micro, Component::Genotype, Verdict::Pass),
+            (Tier::Micro, Component::Gene, Verdict::Pass),
+            (Tier::Meso, Component::Genotype, Verdict::NotAvailable),
+            (Tier::Meso, Component::Gene, Verdict::NotAvailable),
         ]
     );
     // Meso is missing, so the overall verdict cannot be a pass.
@@ -282,7 +282,7 @@ fn a_flat_measure_fails_the_non_plateau_row() {
     let novelty = &matrix.non_plateau[1];
     assert_eq!(
         (novelty.measure, novelty.flat, novelty.verdict),
-        ("novelty", true, Verdict::Fail)
+        (Measure::Novelty, true, Verdict::Fail)
     );
     assert_eq!(matrix.non_plateau_verdict, Verdict::Fail);
     assert_eq!(matrix.non_plateau[0].verdict, Verdict::Pass);
