@@ -14,5 +14,5 @@ pub mod store;
 pub mod wal;
 
 pub use durable::{CHECKPOINT_EVERY, Config, Durable, DurableError, Request, Shape};
-pub use recover::{Recovery, recover};
+pub use recover::{Recovery, Replayed, recover, replay_dir};
 pub use wal::{Wal, WalError};

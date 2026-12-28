@@ -427,6 +427,64 @@ serves both uses.
   representative). A representative or a species with no living organism is valid.
   Version 2 added species to the genotype table; version 1 checkpoints are rejected.
 
+## Durability, replay and recovery
+
+`driftline-core` holds the pure parts of design doc section 4.5 and `driftline-durability`
+does the file I/O around them. Core never depends on the durability crate, and neither
+depends on `driftline-telemetry`.
+
+- **Perturbations:** `Perturbation { seq, apply_tick, kind, tile, x, y, element, amount }`
+  corresponds field by field to `QueuePerturbationRequest` in
+  `proto/driftline/v1/world_control.proto` (module docs of `perturbation.rs`). The one kind
+  is `PERTURBATION_KIND_ADD_INORGANIC`: add `amount` (raw `Fx` bits) of an element to the
+  inorganic pool of one patch cell. Any other kind number is `UnsupportedKind`. The server
+  chooses `seq` and `apply_tick`. `World::step_with` applies the ones due in a tick before
+  that tick's sensing and reports each one. The amount is not booked against the
+  exogenous reservoir yet, because the ledger is not part of the world state.
+- **Hash chain:** every Macro Tick has a per-tile hash (BLAKE3 of `Tile::encode`), a global
+  hash of the counters and the genotype table (which hold the species), and a root
+  `BLAKE3(prev_root || tick || global_hash || tile_hashes...)`. The first root of an epoch
+  chains from its `initial_state_hash`. `state_hash` is unchanged. The Macro Tick length
+  defaults to `MACRO_TICK` (10,000) and is stored in the epoch record.
+- **Events digest:** each hash record also has a BLAKE3 over the canonical bytes of every
+  birth and applied perturbation of that Macro Tick, in order, so a replay checks the event
+  stream too.
+- **Epochs:** `(epoch_id, start_tick, engine_git_sha, schema_version, rules_toml_hash,
+  initial_state_hash)` and the Macro Tick length. A rules change is queued and applied only
+  at a Macro Tick boundary, where it ends the epoch, writes a checkpoint and starts the
+  next one. Each epoch's raw rules bytes are stored under their hash before its start
+  checkpoint, because the species threshold `tau` is not in the state: `World::from_state`
+  and `World::set_rules` set it from the rules, and replay and recovery need those rules.
+  A new `tau` applies only to genotypes interned afterwards.
+- **Replay:** `driftline_core::replay::replay` restores a checkpoint, steps with the logged
+  perturbations and compares each Macro Tick with the chain: the first difference is
+  reported as a tile, the global hash, the root or the events digest.
+- **Files** (`Durable`): `wal.log` (perturbations, flushed before they are scheduled),
+  `chain.log` (epoch and hash records), `checkpoints/<tick>.ckpt` (every `N` Macro Ticks,
+  default 6, and at each epoch start; temp file, flush, rename, flush the directory, and
+  only then the chain record) and `rules/<hash>.toml`. A torn tail on either log is dropped;
+  damage before the tail is an error.
+- **Recovery:** `recover` takes the newest checkpoint that restores, replays forward through
+  every record and returns a `Durable` at the last Macro Tick the chain log has. A mismatch,
+  or stored rules that are missing or altered, is an error, never a silent resume. It
+  replays events to its observer again; pass `&mut ()` when the caller already saw them.
+  Ticks after the last boundary are run again by the caller, which gives the same chain.
+
+```sh
+driftline-cli run rules.toml --seed 1 --ticks 100 --data-dir DIR   # new run, or resume DIR
+driftline-cli replay DIR [--to-tick N]    # verify every epoch against its chain
+driftline-cli recover DIR                 # recover, truncating torn tails, and report
+```
+
+`run --data-dir` prints the same state hash as `run` without it. If `DIR` holds a run, `run`
+resumes it (the seed must match) and queues a rules change when the rules file differs from
+the epoch's. `--macro-tick N`, `--checkpoint-every N` and, for tests, `--perturb tick,tile,amount`
+(add carbon to cell (0, 0)) apply when a run starts.
+
+**`serve` does not use any of this yet.** Until the follow-up that hosts `Durable` in
+`serve` lands, a served world does not survive a restart, and `QueuePerturbation` and
+`CreateCheckpoint` return `unimplemented`.
+
 ## Matter ledgers and the energy budget
 
 `ledger.rs` audits every movement of carbon, nitrogen, phosphorus and energy (section 4.2

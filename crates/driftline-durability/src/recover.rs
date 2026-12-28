@@ -215,3 +215,69 @@ pub fn recover(
         },
     ))
 }
+
+/// What [`replay_dir`] verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Replayed {
+    /// The last tick checked.
+    pub tick: u64,
+    /// The chained root there.
+    pub root: [u8; 32],
+    /// Epochs replayed.
+    pub epochs: u64,
+    /// Macro Ticks checked against the chain.
+    pub macro_ticks: u64,
+}
+
+/// Verifies the run in `dir` without changing it: each epoch is replayed from the
+/// checkpoint at its start, under its own stored rules, and every Macro Tick up to
+/// `to_tick` (all of them if `None`) is compared with the hash chain and the events
+/// digest. `observer` gets every event, with one epoch start per epoch.
+///
+/// # Errors
+/// As [`recover()`], and [`DurableError::NoCheckpoint`] if an epoch's start checkpoint is
+/// missing or does not restore.
+pub fn replay_dir(
+    dir: &Path,
+    cfg: &Config,
+    to_tick: Option<u64>,
+    observer: &mut impl Observer,
+) -> Result<Replayed, DurableError> {
+    let store = Store::new(dir);
+    let found = scan(&store.chain_path()).map_err(DurableError::Log)?;
+    let epochs = parse_chain(&found.records)?;
+    let (wal, _) = Wal::read(&store.wal_path()).map_err(DurableError::Wal)?;
+    let limits = limits(cfg, &stored_rules(&store, &epochs[0].epoch)?.1)?;
+    let to_tick = to_tick.unwrap_or(u64::MAX);
+    let mut done = Replayed {
+        tick: 0,
+        root: epochs[0].epoch.initial_state_hash,
+        epochs: 0,
+        macro_ticks: 0,
+    };
+    for log in epochs.iter().filter(|l| l.epoch.start_tick <= to_tick) {
+        let (rules, _) = stored_rules(&store, &log.epoch)?;
+        let checkpoint = store
+            .read_checkpoint(log.epoch.start_tick)
+            .map_err(|_| DurableError::NoCheckpoint)?;
+        let replayed = replay(
+            &ReplayInput {
+                checkpoint: &checkpoint,
+                epoch: &log.epoch,
+                rules: &rules,
+                wal: &wal,
+                chain: &log.records,
+                to_tick,
+                limits,
+            },
+            observer,
+        )
+        .map_err(DurableError::Replay)?;
+        let ticks = replayed.world.state().tick - log.epoch.start_tick;
+        done.macro_ticks += ticks / log.epoch.macro_tick;
+        done.tick = replayed.world.state().tick;
+        done.root = replayed.root;
+        done.epochs += 1;
+    }
+    Ok(done)
+}

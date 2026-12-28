@@ -271,6 +271,10 @@ Every `MicroPatch` and `MesoArena` uses a flat, two-pass **Counting-Sort Uniform
 *   **Perturbation write-ahead log.** A perturbation is assigned a future apply-tick, appended to a durable log and flushed before it can take effect.
 *   **Crash recovery.** Load the latest checkpoint, replay the log, and verify against the hash chain.
 *   **Replay guarantee.** `DeterministicReplay` is bit-exact within an epoch from any checkpoint in that epoch plus the perturbation log.
+*   **Settled in the implementation.**
+    *   *Perturbation mapping.* The core `Perturbation` corresponds field by field to `QueuePerturbationRequest`: `tile` to `tile_id`, `x` and `y` to the same, `element` by name, `amount` as raw `Fx` bits, and `kind` `AddInorganic` to `PERTURBATION_KIND_ADD_INORGANIC`. `seq` and `apply_tick` are server-assigned. Other kinds are `UnsupportedKind`.
+    *   *Chain root.* The root covers the per-tile hashes and a global hash of the counters and the genotype table, so species (which are not in any tile) are verified too: `BLAKE3(prev_root || tick || global_hash || tile_hashes...)`. Each record also carries a digest of that Macro Tick's births and applied perturbations.
+    *   *`tau` comes from the rules.* The species threshold is not in the encoded state, so each epoch's raw rules bytes are stored under their hash, and `World::from_state` and `World::set_rules` set `tau` from them. A new `tau` affects only genotypes interned after the boundary.
 
 ### 4.6 Telemetry & Phylogeny
 *   **Genotype tree (in-process).** A node is a unique genome, identified in the kernel by a dense `GenotypeId` and in storage by its BLAKE3 hash. Each node records parent genotype(s), `SpeciesId`, origin tick and tile, live count and last-seen tick. Extinct genotypes with no living descendants are pruned by reference counting and folded into `ExtinctCladeSummary`; extinct genotypes that exceeded an abundance or duration threshold are kept.

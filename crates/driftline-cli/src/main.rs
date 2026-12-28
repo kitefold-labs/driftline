@@ -2,10 +2,12 @@
 //! world to its state hash, benchmarks that run against a recorded baseline, and serves
 //! a seeded world over `ConnectRPC`.
 
+mod durable;
 mod serve;
 
 use std::fmt::Write;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -15,7 +17,10 @@ use serde::{Deserialize, Serialize};
 
 const USAGE: &str = "\
 usage: driftline-cli validate-rules <rules.toml>
-       driftline-cli run <rules.toml> --seed N --ticks N
+       driftline-cli run <rules.toml> --seed N --ticks N [--data-dir DIR [--macro-tick N]
+                         [--checkpoint-every N] [--perturb tick,tile,amount]]
+       driftline-cli replay <data-dir> [--to-tick N]
+       driftline-cli recover <data-dir>
        driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]
        driftline-cli serve <rules.toml> --seed N [--listen ADDR]   (default 127.0.0.1:8650)";
 
@@ -84,7 +89,16 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Failure::Usage(String::new()));
     };
-    if !["validate-rules", "run", "bench", "serve"].contains(&command.as_str()) {
+    if ![
+        "validate-rules",
+        "run",
+        "bench",
+        "serve",
+        "replay",
+        "recover",
+    ]
+    .contains(&command.as_str())
+    {
         return Err(Failure::Usage(format!("unknown command `{command}`")));
     }
     let Some((path, options)) = rest.split_first() else {
@@ -100,6 +114,19 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     }
 
     let mut options = Options::parse(options).map_err(Failure::Usage)?;
+    if command == "replay" || command == "recover" {
+        let to_tick = if command == "replay" {
+            options.number("--to-tick").map_err(Failure::Usage)?
+        } else {
+            None
+        };
+        options.finish().map_err(Failure::Usage)?;
+        return if command == "replay" {
+            durable::replay(Path::new(path), to_tick)
+        } else {
+            durable::recover_cmd(Path::new(path))
+        };
+    }
     let seed = options.required("--seed").map_err(Failure::Usage)?;
     if command == "serve" {
         let listen = options.take("--listen").map_err(Failure::Usage)?;
@@ -116,10 +143,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     }
     let ticks = options.required("--ticks").map_err(Failure::Usage)?;
     if command == "run" {
-        options.finish().map_err(Failure::Usage)?;
-        let rules = load_rules(path)?;
-        println!("{}", hex(&simulate(path, &rules, seed, ticks)?.0));
-        return Ok(());
+        return run_command(path, options, seed, ticks);
     }
 
     let baseline = options.take("--baseline").map_err(Failure::Usage)?;
@@ -140,6 +164,40 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     let rules = load_rules(path)?;
     let baseline = baseline.map(load_baseline).transpose()?;
     bench(path, &rules, seed, ticks, baseline.as_ref(), max_slowdown)
+}
+
+/// `run`: a plain run to a state hash, or with `--data-dir` a durable one.
+fn run_command(path: &str, mut options: Options<'_>, seed: u64, ticks: u64) -> Result<(), Failure> {
+    let data_dir = options.take("--data-dir").map_err(Failure::Usage)?;
+    let settings = durable::Settings {
+        macro_tick: options.number("--macro-tick").map_err(Failure::Usage)?,
+        checkpoint_every: options
+            .number("--checkpoint-every")
+            .map_err(Failure::Usage)?,
+        perturb: options
+            .take("--perturb")
+            .map_err(Failure::Usage)?
+            .map(durable::parse_perturb)
+            .transpose()
+            .map_err(Failure::Usage)?,
+    };
+    options.finish().map_err(Failure::Usage)?;
+    let rules = load_rules(path)?;
+    let Some(data_dir) = data_dir else {
+        if settings.macro_tick.is_some()
+            || settings.checkpoint_every.is_some()
+            || settings.perturb.is_some()
+        {
+            return Err(Failure::Usage(
+                "--macro-tick, --checkpoint-every and --perturb need --data-dir".into(),
+            ));
+        }
+        println!("{}", hex(&simulate(path, &rules, seed, ticks)?.0));
+        return Ok(());
+    };
+    let bytes =
+        std::fs::read(path).map_err(|e| Failure::Failed(format!("cannot read {path}: {e}")))?;
+    durable::run(Path::new(data_dir), &bytes, seed, ticks, &settings)
 }
 
 /// The `--name value` pairs after the rules file. Each `take` removes one, so whatever is

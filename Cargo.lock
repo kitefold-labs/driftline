@@ -619,9 +619,11 @@ dependencies = [
  "connectrpc",
  "connectrpc-health",
  "driftline-core",
+ "driftline-durability",
  "driftline-proto",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -659,7 +661,9 @@ name = "driftline-telemetry"
 version = "0.1.0"
 dependencies = [
  "driftline-core",
+ "driftline-durability",
  "duckdb",
+ "tempfile",
 ]
 
 [[package]]

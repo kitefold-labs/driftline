@@ -267,7 +267,8 @@ impl Durable {
         let rules = parse_rules(rules_bytes)?;
         let store = Store::new(dir);
         std::fs::create_dir_all(dir).map_err(io_err("cannot create the data directory"))?;
-        let held = |path: &Path| scan(path).map(|s| !s.records.is_empty() || s.torn);
+        // A log with only a torn record is what a crash during `create` leaves; start over.
+        let held = |path: &Path| scan(path).map(|s| !s.records.is_empty());
         if held(&store.chain_path()).map_err(DurableError::Log)?
             || held(&store.wal_path()).map_err(DurableError::Log)?
         {

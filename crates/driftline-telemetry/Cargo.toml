@@ -12,5 +12,9 @@ driftline-core = { path = "../driftline-core" }
 # json_serialize_sql, which the store uses to parse a query before running it.
 duckdb = { version = "1.20001.0", features = ["bundled", "json"] }
 
+[dev-dependencies]
+driftline-durability = { path = "../driftline-durability" }
+tempfile = "3.27.0"
+
 [lints]
 workspace = true

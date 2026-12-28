@@ -6,6 +6,7 @@
 //! no floats.
 
 pub mod census;
+mod durability;
 pub mod event;
 pub mod store;
 pub mod tape;

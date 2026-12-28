@@ -55,6 +55,26 @@ impl std::error::Error for WalError {
     }
 }
 
+/// The perturbations in `records`, checking that `seq` counts up from 0.
+fn decode(records: &[Vec<u8>]) -> Result<Vec<Perturbation>, WalError> {
+    let mut entries = Vec::with_capacity(records.len());
+    for (expected, payload) in (0_u64..).zip(records) {
+        let mut reader = Reader::new(payload);
+        let p = Perturbation::decode(&mut reader).map_err(WalError::Decode)?;
+        reader
+            .finish()
+            .map_err(|e| WalError::Decode(PerturbationError::Encoding(e)))?;
+        if p.seq != expected {
+            return Err(WalError::Sequence {
+                expected,
+                found: p.seq,
+            });
+        }
+        entries.push(p);
+    }
+    Ok(entries)
+}
+
 /// An open perturbation log.
 #[derive(Debug)]
 pub struct Wal {
@@ -63,29 +83,25 @@ pub struct Wal {
 }
 
 impl Wal {
-    /// Opens the log at `path`, creating it if there is none. Returns it with the
-    /// perturbations it holds and whether a torn tail was dropped from the file.
+    /// Reads the perturbations in the log at `path` without changing the file, and says
+    /// whether a torn tail follows them. A missing file is an empty log.
     ///
     /// # Errors
     /// [`WalError`] if a record before the tail is corrupt or not a perturbation, or the
     /// `seq` values do not count up from 0.
+    pub fn read(path: &Path) -> Result<(Vec<Perturbation>, bool), WalError> {
+        let found = scan(path).map_err(WalError::Log)?;
+        Ok((decode(&found.records)?, found.torn))
+    }
+
+    /// Opens the log at `path`, creating it if there is none, and cuts a torn tail from
+    /// the file. Returns it with the perturbations it holds and whether a tail was cut.
+    ///
+    /// # Errors
+    /// As [`Wal::read`].
     pub fn open(path: &Path) -> Result<(Self, Vec<Perturbation>, bool), WalError> {
         let found = scan(path).map_err(WalError::Log)?;
-        let mut entries = Vec::with_capacity(found.records.len());
-        for (expected, payload) in (0_u64..).zip(&found.records) {
-            let mut reader = Reader::new(payload);
-            let p = Perturbation::decode(&mut reader).map_err(WalError::Decode)?;
-            reader
-                .finish()
-                .map_err(|e| WalError::Decode(PerturbationError::Encoding(e)))?;
-            if p.seq != expected {
-                return Err(WalError::Sequence {
-                    expected,
-                    found: p.seq,
-                });
-            }
-            entries.push(p);
-        }
+        let entries = decode(&found.records)?;
         let log = LogFile::open(path, found.valid_len).map_err(WalError::Io)?;
         let next_seq = u64::try_from(entries.len()).unwrap_or(u64::MAX);
         Ok((Self { log, next_seq }, entries, found.torn))
