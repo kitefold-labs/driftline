@@ -27,6 +27,13 @@ fn select_and_with_select_run() {
 }
 
 #[test]
+fn floats_come_back_as_plain_numbers() {
+    let s = store(QueryLimits::default());
+    let result = s.query("SELECT avg(x), 0.5::FLOAT FROM (VALUES (12), (13)) t(x)");
+    assert_eq!(result.expect("runs").rows, [["12.5", "0.5"]]);
+}
+
+#[test]
 fn anything_but_one_select_is_refused() {
     let s = store(QueryLimits::default());
     for sql in [

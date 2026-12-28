@@ -250,6 +250,8 @@ fn show(v: &Value) -> String {
         Value::USmallInt(x) => x.to_string(),
         Value::UInt(x) => x.to_string(),
         Value::UBigInt(x) => x.to_string(),
+        Value::Float(x) => x.to_string(),
+        Value::Double(x) => x.to_string(),
         other => format!("{other:?}"),
     }
 }
