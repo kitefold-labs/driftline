@@ -112,7 +112,7 @@ impl fmt::Debug for TelemetryStore {
     }
 }
 
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE genotypes (genotype UINTEGER, hash BLOB, parent_a UINTEGER, parent_b UINTEGER,
     species UINTEGER, origin_tick UBIGINT, origin_tile USMALLINT, live_count UINTEGER,
     peak_abundance UINTEGER, last_seen UBIGINT);
@@ -339,7 +339,7 @@ impl EventRow {
     }
 }
 
-fn load(conn: &Connection, t: &Telemetry) -> duckdb::Result<()> {
+pub(crate) fn load(conn: &Connection, t: &Telemetry) -> duckdb::Result<()> {
     let mut genotypes = conn.appender("genotypes")?;
     for (id, n) in t.tree().nodes() {
         genotypes.append_row(params![

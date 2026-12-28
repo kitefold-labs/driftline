@@ -272,3 +272,20 @@ fn releasing_a_genotype_with_no_organisms_panics() {
     tree.on_release(1, GenotypeId(0));
     tree.on_release(2, GenotypeId(0));
 }
+
+#[test]
+fn the_counters_track_nodes_created_retained_and_folded() {
+    let mut tree = seeded(1, config(0, 0));
+    assert_eq!((tree.created(), tree.retained(), tree.pruned()), (1, 1, 0));
+    born(&mut tree, 2, 0, 1);
+    born(&mut tree, 4, 1, 2);
+    copy(&mut tree, 5, 2);
+    assert_eq!((tree.created(), tree.retained(), tree.pruned()), (3, 3, 0));
+    // Genotype 2 holds two organisms; folding 1 and 2 needs both released, then 1 is
+    // childless and extinct too, so the whole clade folds into one summary of 2.
+    tree.on_release(6, GenotypeId(1));
+    tree.on_release(7, GenotypeId(2));
+    assert_eq!((tree.created(), tree.retained(), tree.pruned()), (3, 3, 0));
+    tree.on_release(8, GenotypeId(2));
+    assert_eq!((tree.created(), tree.retained(), tree.pruned()), (3, 1, 2));
+}

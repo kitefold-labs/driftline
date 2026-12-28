@@ -7,6 +7,7 @@ mod durable;
 mod serve;
 mod shadow;
 mod telemetry;
+mod telemetry_bench;
 
 use std::fmt::Write;
 use std::net::SocketAddr;
@@ -26,6 +27,7 @@ usage: driftline-cli validate-rules <rules.toml>
        driftline-cli replay <data-dir> [--to-tick N]
        driftline-cli recover <data-dir>
        driftline-cli shadow <rules.toml> --seed N --ticks N [--tiles K] [--organisms M]
+       driftline-cli telemetry-bench <rules.toml> --seed N --ticks N [--tiles K] [--organisms M]
        driftline-cli bench-health <rules.toml> [--tiles K] [--organisms M]
        driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]
        driftline-cli serve <rules.toml> --seed N [--listen ADDR]   (default 127.0.0.1:8650)";
@@ -101,6 +103,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
         "bench",
         "serve",
         "shadow",
+        "telemetry-bench",
         "bench-health",
         "replay",
         "recover",
@@ -167,6 +170,9 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     if command == "shadow" {
         return shadow_command(path, options, seed, ticks);
     }
+    if command == "telemetry-bench" {
+        return telemetry_bench_command(path, options, seed, ticks);
+    }
 
     let baseline = options.take("--baseline").map_err(Failure::Usage)?;
     let max_slowdown = options.number("--max-slowdown").map_err(Failure::Usage)?;
@@ -217,6 +223,24 @@ fn shadow_command(
     options.finish().map_err(Failure::Usage)?;
     let rules = load_rules(path)?;
     shadow::run(path, &rules, seed, ticks, shape)
+}
+
+/// `telemetry-bench`: the Parquet volume and pruning ratio of a seeded run, as JSON.
+fn telemetry_bench_command(
+    path: &str,
+    mut options: Options<'_>,
+    seed: u64,
+    ticks: u64,
+) -> Result<(), Failure> {
+    let shape = shape_options(&mut options)?;
+    options.finish().map_err(Failure::Usage)?;
+    if ticks == 0 || shape.0 == 0 {
+        return Err(Failure::Usage(
+            "--ticks and --tiles must be at least 1 for telemetry-bench".into(),
+        ));
+    }
+    let rules = load_rules(path)?;
+    telemetry_bench::run(path, &rules, seed, ticks, shape)
 }
 
 /// `bench-health`: the health matrix of the pre-registered benchmark, as JSON.
