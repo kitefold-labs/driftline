@@ -416,6 +416,8 @@ Built on the Rust MCP SDK (`rmcp`), `driftline-mcp` runs over `stdio` for local 
 
 Bringing this forward means agents can run sweeps and analyse telemetry while the kernel's rules are still being designed.
 
+**Status (Phase 2).** `driftline-mcp` serves stdio only. Resources: `epoch` (tick and state hash; epoch details are not served), `health` and `genome/{blake3_hash}`. `ledger` is not served because the world state holds no reservoirs, and `atmosphere` because the kernel has no atmosphere. Tools: `query_phylogeny_sql`, `run_shadow_control` and `run_headless_benchmark`, which takes no arguments yet: it polls `GetHealthMatrix`, which accepts none, and refuses `seed`, `ticks` and `rules_diff_toml`. `fork_sandbox`, `queue_perturbation`, `propose_rule_pr` and remote HTTP are not built.
+
 ### 5.6 World Lifecycle
 *   **Create:** from `(world_seed, planetary profile, rules.toml)`.
 *   **Canonical worlds:** persistent, throttled to the nominal tick rate, governed by §6.1.

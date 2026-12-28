@@ -90,6 +90,21 @@ jobs:
       - name: The float check rejects its violation fixture
         run: ci/check-proto-no-float.sh --self-test
 
+  mcp-e2e:
+    name: mcp e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
+        with:
+          version: 1.76.0
+          github_token: ${{ github.token }}
+      - run: rustup toolchain install
+      # Builds driftline-cli with the test-only test-protocol feature into its own target
+      # directory, then runs the scripted MCP client against it. Never a release build.
+      - name: Scripted MCP client against a test-protocol serve
+        run: ci/mcp-e2e.sh
+
   wasm:
     name: wasm32
     runs-on: ubuntu-latest

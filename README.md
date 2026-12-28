@@ -17,7 +17,7 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
 > a four-phase tick with division and mutation, the canonical encoding with checkpoints and
-> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, species, the neutral shadow control, and the
+> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, species, the neutral shadow control, the `driftline-mcp` agent server, and the
 > `driftline-cli` `run`, `bench`, `shadow` and `serve` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
@@ -377,6 +377,81 @@ are filled in, but it is not a benchmark result. Without the feature the flags d
 ```sh
 cargo run -p driftline-cli --features test-protocol -- serve rules.toml --seed 1 --ticks 200 --seeds 3
 ```
+
+## Agent access (`driftline-mcp`)
+
+`driftline-mcp` is an [MCP](https://modelcontextprotocol.io) server over **stdio** that lets a
+local agent read a running world and run experiments on it. It holds no simulation logic and
+caches nothing: each Resource read and each Tool call is one call to a method of
+`driftline-cli serve`, which must already be running. Remote HTTP is not built yet.
+
+```sh
+cargo build --release -p driftline-mcp
+target/release/driftline-mcp [--endpoint URL]     # default http://127.0.0.1:8650
+```
+
+**Agent setup.** Register the binary as a stdio MCP server in the agent's configuration, with
+`--endpoint` if `serve` listens elsewhere, for example
+`{"command": "target/release/driftline-mcp", "args": ["--endpoint", "http://127.0.0.1:8650"]}`.
+At start-up the server calls `GetStateHash` and exits 1 with a message if `serve` does not
+answer; a bad flag or URL exits 2. Later outages are per-call errors, and calls work again as
+soon as `serve` is back. stdout carries only MCP messages; messages for a person go to stderr.
+There is no authentication yet, because `serve` has none: use it on loopback.
+
+The only world is `default` (`serve` hosts one). Other ids give resource-not-found, or a tool
+error naming the valid id.
+
+| Resource | Calls | Body |
+|----------|-------|------|
+| `driftline://world/default/epoch` | `GetStateHash` | `world_id`, `tick`, `state_hash`, `epoch: null` and a note that epoch details are not served |
+| `driftline://world/default/health` | `GetHealthMatrix` | `status: "complete"` with `matrix`, `provenance`, `adaptive_verdict`, `non_plateau_verdict` and `ticks`; or `status: "running"` with `retry_after_seconds` |
+| `driftline://genome/{blake3_hash}` (template) | `GetGenomeByHash` | `blake3_hash` and `genome`, the hex of the genome's canonical encoding |
+
+A genome hash must be 64 hex digits; it is checked before any call. Reading the health
+resource the first time starts the benchmark job (it runs once per `serve` process).
+
+| Tool | Calls | Arguments |
+|------|-------|-----------|
+| `query_phylogeny_sql` | `QueryPhylogenySql` | `world_id`, `sql`. The SQL goes through unchanged; the server allows only a read-only `SELECT` and enforces row, memory and time limits. |
+| `run_shadow_control` | `RunShadowControl` | `world_id`, `seed` (the seed `serve` hosts), `ticks` (optional; 0 is the latest published tick). |
+| `run_headless_benchmark` | `GetHealthMatrix` | None. `seed`, `ticks` and `rules_diff_toml` of design doc section 5.5 are refused with a tool error, never ignored. |
+
+**JSON format.** Hashes are lowercase hex. 64-bit integers that this crate builds from typed
+fields (`tick`, the benchmark's `ticks`) are decimal strings, as in the Protobuf JSON mapping,
+so no client rounds them. There are no floats. The embedded `matrix` is the exception: it is
+`matrix_json` exactly as `serve` wrote it, so its 64-bit integers are plain JSON numbers.
+`provenance` and the verdicts come from the typed response fields, never from inside the
+matrix.
+
+**Polling the benchmark.** `run_headless_benchmark` (and the health resource) never wait for
+the job. While it runs they return `status: "running"` with the `retry-after` value `serve`
+sent, as received; call again after that many seconds. A full protocol run is about an hour of
+single-core work. A result with provenance `NonProtocol` (from a `test-protocol` build of
+`serve`) has the verdict `NotScored` and is never a score.
+
+**Errors.** A failed call behind a Tool is a tool-level error (`is_error`) whose text is the
+Connect code and the server's message, such as `deadline_exceeded: the query ran past its time
+limit`; that covers an SQL timeout or rejection, the row limit, a shadow mismatch, lost
+telemetry, `unimplemented` and an unreachable endpoint. A ledger violation takes the same
+path, but no service returns one yet, so it is tested with a fake only. A failed Resource read
+is an MCP error for that read alone. `unavailable` from the health call means "running" only
+when it carries the `retry-after` header; without it, it is an error. The client time limit is
+60 s per call (longer than the SQL store's own 5 s) and 600 s for `RunShadowControl`; a longer
+call is reported as a client timeout even if the server is still working. Cancelling an MCP
+request drops the RPC.
+
+**Not served yet:** the ledger resource (the world state holds no reservoirs and no RPC
+exposes them), epoch details, `driftline://world/{id}/atmosphere`, remote HTTP with
+authentication, `fork_sandbox`, `queue_perturbation`, `propose_rule_pr`, `RunHeadlessSweep`
+and benchmark arguments.
+
+**End-to-end script.** `ci/mcp-e2e.sh` builds `driftline-cli` with `--features test-protocol`
+into `target/mcp-e2e` (never replacing a normal build) and runs
+`crates/driftline-mcp/tests/scripted_client.rs` against it: it lists Resources and Tools, reads
+the epoch twice, polls the benchmark to completion, reads health, runs a shadow control, runs
+a SQL query for a genotype hash and reads that genome, and sends a non-SELECT statement. In a
+plain `cargo test` that test is `#[ignore]`d. The script needs `buf` on `PATH` and never
+downloads it.
 
 ## Organism storage and the spatial grid
 
