@@ -23,7 +23,7 @@ fn seeded(live: u32, config: TelemetryConfig) -> GenotypeTree {
     GenotypeTree::from_table(&table, config, |_| 2)
 }
 
-/// A birth of a new genotype `child` from `parent`, with genome `genome(child)`.
+/// A birth of `child`, with genome `genome(child)`, from `parent` when nothing alive has it.
 fn born(tree: &mut GenotypeTree, tick: u64, parent: u32, child: u32) {
     let g = genome(u64::from(child));
     let hash = g.hash();
@@ -34,7 +34,6 @@ fn born(tree: &mut GenotypeTree, tick: u64, parent: u32, child: u32) {
             parent: GenotypeId(parent),
             parent_b: None,
             child: GenotypeId(child),
-            is_new: true,
             born: Some(NewGenotype {
                 hash: &hash,
                 genome: &g,
@@ -52,7 +51,6 @@ fn copy(tree: &mut GenotypeTree, tick: u64, id: u32) {
             parent: GenotypeId(id),
             parent_b: None,
             child: GenotypeId(id),
-            is_new: false,
             born: None,
         },
     );
@@ -194,6 +192,50 @@ fn a_clade_stops_folding_below_a_living_ancestor() {
         "the second leaf takes its parent with it"
     );
     assert_eq!(tree.nodes().map(|(id, _)| id.0).collect::<Vec<_>>(), [0]);
+}
+
+#[test]
+fn a_genotype_that_returns_after_it_was_folded_is_a_new_node() {
+    let mut tree = seeded(1, config(0, 0));
+    born(&mut tree, 5, 0, 1);
+    tree.on_release(9, GenotypeId(1));
+    assert!(tree.node(GenotypeId(1)).is_none(), "folded");
+    born(&mut tree, 12, 0, 1);
+    let node = tree.node(GenotypeId(1)).expect("back in the tree");
+    assert_eq!((node.live_count, node.origin_tick), (1, 12));
+    assert_eq!(tree.genome_by_hash(&genome(1).hash()), Some(&genome(1)));
+    tree.on_release(15, GenotypeId(1));
+    tree.on_release(16, GenotypeId(0));
+    assert!(tree.nodes().next().is_none(), "everything folds again");
+    assert_eq!(extinct(tree.events()), [1, 1, 0]);
+}
+
+#[test]
+fn a_genotype_that_returns_while_its_extinct_node_is_kept_reuses_the_node() {
+    let mut tree = seeded(1, config(0, 0));
+    born(&mut tree, 2, 0, 1);
+    born(&mut tree, 4, 1, 2);
+    tree.on_release(5, GenotypeId(1));
+    // 2 is alive, so 1 is still in the tree when 2 mutates back to it.
+    born(&mut tree, 6, 2, 1);
+    let node = tree.node(GenotypeId(1)).expect("kept");
+    assert_eq!(
+        (node.live_count, node.origin_tick, node.parent_a),
+        (1, 2, Some(GenotypeId(0)))
+    );
+    let created = tree
+        .events()
+        .iter()
+        .filter(|e| matches!(e, SimEvent::GenotypeCreated { .. }))
+        .count();
+    assert_eq!(created, 3, "the return creates nothing");
+    for id in [2, 1, 0] {
+        tree.on_release(8, GenotypeId(id));
+    }
+    assert!(
+        tree.nodes().next().is_none(),
+        "no child was counted twice, so everything folds"
+    );
 }
 
 #[test]

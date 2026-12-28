@@ -222,7 +222,6 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
         parent: GenotypeId(0),
         parent_b: None,
         child: GenotypeId(0),
-        is_new: false,
         born: None,
     };
     let mut recorder = TapeRecorder::new();
@@ -239,7 +238,6 @@ fn recorder_splits_births_by_whether_there_is_a_second_parent() {
         parent: GenotypeId(0),
         parent_b,
         child: GenotypeId(0),
-        is_new: false,
         born: None,
     };
     let mut recorder = TapeRecorder::new();
