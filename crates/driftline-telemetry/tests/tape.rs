@@ -79,7 +79,11 @@ fn meso_replay_uses_every_meso_column() {
         abiogenesis: 100, // Micro only
     };
     tape.record(2, 0, Tier::Meso, c).unwrap();
-    tape.record(2, 0, Tier::Micro, births(50)).unwrap_err(); // out of order: Micro < Meso
+    // Micro < Meso
+    assert_eq!(
+        tape.record(2, 0, Tier::Micro, births(50)),
+        Err(TapeError::OutOfOrder)
+    );
     // 0 + (1+2+4+8) - (1+3)
     assert_eq!(tape.population(Tier::Meso, 0, 0, 2), Ok(11));
     assert_eq!(tape.population(Tier::Micro, 0, 5, 2), Ok(5));
@@ -218,7 +222,6 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
         parent: GenotypeId(0),
         parent_b: None,
         child: GenotypeId(0),
-        is_new: false,
         born: None,
         founded: None,
     };
@@ -226,4 +229,34 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
     recorder.observe(2, &birth(0));
     recorder.observe(1, &birth(0));
     assert_eq!(recorder.finish().unwrap_err(), TapeError::OutOfOrder);
+}
+
+#[test]
+fn recorder_splits_births_by_whether_there_is_a_second_parent() {
+    use driftline_core::{BirthRecord, GenotypeId};
+    let birth = |parent_b| BirthRecord {
+        tile: 3,
+        parent: GenotypeId(0),
+        parent_b,
+        child: GenotypeId(0),
+        born: None,
+        founded: None,
+    };
+    let mut recorder = TapeRecorder::new();
+    recorder.observe(1, &birth(Some(GenotypeId(1))));
+    recorder.observe(1, &birth(None));
+    recorder.observe(1, &birth(Some(GenotypeId(1))));
+    assert_eq!(
+        recorder.finish().unwrap().rows(),
+        &[TapeRow {
+            tick: 1,
+            tile: 3,
+            tier: Tier::Micro,
+            counts: Counts {
+                asexual_births: 1,
+                sexual_births: 2,
+                ..Counts::default()
+            }
+        }]
+    );
 }

@@ -88,7 +88,6 @@ struct Owned {
     tile: u16,
     parent: GenotypeId,
     child: GenotypeId,
-    is_new: bool,
     born: Option<([u8; 32], Genome, SpeciesId)>,
     founded: Option<SpeciesId>,
 }
@@ -106,7 +105,6 @@ fn fold(tree: &mut GenotypeTree, b: &Owned) {
             parent: b.parent,
             parent_b: None,
             child: b.child,
-            is_new: b.is_new,
             born,
             founded: b.founded,
         },
@@ -145,7 +143,6 @@ fn a_fold_on_another_thread_gives_the_same_tree_and_events_without_the_table() {
             tile: r.tile,
             parent: r.parent,
             child: r.child,
-            is_new: r.is_new,
             born: r.born.map(|b| (*b.hash, b.genome.clone(), b.species)),
             founded: r.founded,
         };
