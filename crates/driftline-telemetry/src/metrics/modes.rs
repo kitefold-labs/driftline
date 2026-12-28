@@ -1,9 +1,9 @@
 //! The four MODES measures (change, novelty, complexity, ecology) per sub-window, and the
 //! flat rule that turns them into the non-plateau check (design doc section 6.2).
 //!
-//! The design doc names the measures but gives no formulas. These definitions were chosen
-//! by a maintainer decision and need a maintainer's review before merge; changing one
-//! changes what "non-plateau" means. They are computed from the **Live** census only.
+//! The design doc names the measures but gives no formulas. These definitions are a
+//! maintainer decision; changing one changes what "non-plateau" means. They are computed
+//! from the **Live** census only.
 //!
 //! A sub-window is `subwindow_ticks` ticks (one Macro Tick), `k` covering
 //! `(k * subwindow_ticks, (k + 1) * subwindow_ticks]`. The tick-0 snapshot is the baseline:
