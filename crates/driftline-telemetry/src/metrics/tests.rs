@@ -142,8 +142,8 @@ fn significance_needs_p_below_one_in_a_hundred() {
     // n = 6 all positive: p = 1/64 = 0.0156, not below 0.01. n = 7: 1/128 = 0.0078.
     assert!(!signed_rank(&[1, 2, 3, 4, 5, 6]).unwrap().significant());
     assert!(signed_rank(&[1, 2, 3, 4, 5, 6, 7]).unwrap().significant());
-    // Exactly 1/100 does not pass: tail * 100 < 2^n is strict. No n gives equality, so
-    // check the strictness on the largest case instead: n = 56 all negative is p = 1.
+    // tail * 100 == 2^n never happens (25 does not divide 2^n), so the strict `<` cannot be
+    // seen here. All negative is p = 1, never significant.
     assert!(!signed_rank(&[-1; 5]).unwrap().significant());
 }
 
