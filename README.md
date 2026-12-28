@@ -216,8 +216,8 @@ recorder is also the source the health matrix of the metrics work will read.
   and replays it on a worker thread with a fresh `World` built from the served seed, rules
   and shape; the served world is never touched. `seed` must be the served seed and `ticks`
   0 (the latest published tick) or an earlier tick. A match answers with the tick covered,
-  both state hashes (the live hash only for the latest tick) and the genotype counts of
-  both runs. A mismatch, a tape column the shadow cannot apply, or any failure answers with
+  both state hashes and the genotype counts of both runs (the live hash and live count only
+  for the latest tick). A mismatch, a tape column the shadow cannot apply, or any failure answers with
   an error status (`failed_precondition` or `internal`).
 - **`QueryPhylogenySql`** runs one `SELECT` on the sealed store on a blocking worker.
   `NotReadOnly` answers `permission_denied`, `RowLimit` `resource_exhausted`, `Timeout`

@@ -237,9 +237,10 @@ impl ExperimentService for Handlers {
             let (tiles, organisms) = host.shape;
             let rows = &snapshot.rows[..end];
             compare_runs(host.seed, &host.rules, tiles, organisms, rows, to_tick).map(|c| {
-                // The live hash is known only at the tick the snapshot covers.
-                let live = (to_tick == snapshot.tick).then_some(snapshot.hash);
-                (c, live, snapshot.genotypes)
+                // The live hash and genotype count are known only at the tick the snapshot covers.
+                let latest = to_tick == snapshot.tick;
+                let live = latest.then_some(snapshot.hash);
+                (c, live, if latest { snapshot.genotypes } else { 0 })
             })
         })
         .await

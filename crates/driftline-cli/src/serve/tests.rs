@@ -512,7 +512,7 @@ async fn a_shadow_of_the_served_run_matches_and_has_a_hash_of_its_own() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(tick >= 6, "the world never reached tick 6");
-    // An earlier tick covers a prefix of the tape and has no live hash to report.
+    // An earlier tick covers a prefix of the tape and has no live hash or count to report.
     let earlier = RunShadowControlRequest {
         ticks: 3,
         ..request()
@@ -520,6 +520,8 @@ async fn a_shadow_of_the_served_run_matches_and_has_a_hash_of_its_own() {
     let response = client.run_shadow_control(earlier).await.expect("matches");
     assert_eq!(response.view().tick, 3);
     assert_eq!(response.view().live_hash.len(), 0);
+    assert_eq!(response.view().live_genotypes, 0);
+    assert!(response.view().shadow_genotypes >= 4);
     server.stop().await.expect("a clean stop");
 }
 
