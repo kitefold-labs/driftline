@@ -283,19 +283,20 @@ impl ExperimentService for Handlers {
             .map_err(unavailable)?
             .map_err(|e| ConnectError::internal(format!("cannot build the store: {e}")))?;
         let result = tokio::task::spawn_blocking(move || {
-            store
+            let store = store
                 .lock()
-                .map_err(|_| QueryError::Db("the store is poisoned".into()))?
-                .query(&sql)
+                .map_err(|_| ConnectError::internal("the store is poisoned"))?;
+            store.query(&sql).map_err(|e| match e {
+                QueryError::NotReadOnly => ConnectError::permission_denied(e.to_string()),
+                QueryError::RowLimit => ConnectError::resource_exhausted(e.to_string()),
+                QueryError::Timeout => ConnectError::deadline_exceeded(e.to_string()),
+                QueryError::Memory => ConnectError::internal(e.to_string()),
+                // DuckDB rejected the client's SQL, such as an unknown column.
+                QueryError::Db(_) => ConnectError::invalid_argument(e.to_string()),
+            })
         })
         .await
-        .map_err(|e| ConnectError::internal(format!("the query stopped: {e}")))?;
-        let result = result.map_err(|e| match e {
-            QueryError::NotReadOnly => ConnectError::permission_denied(e.to_string()),
-            QueryError::RowLimit => ConnectError::resource_exhausted(e.to_string()),
-            QueryError::Timeout => ConnectError::deadline_exceeded(e.to_string()),
-            QueryError::Memory | QueryError::Db(_) => ConnectError::internal(e.to_string()),
-        })?;
+        .map_err(|e| ConnectError::internal(format!("the query stopped: {e}")))??;
         Response::ok(QueryPhylogenySqlResponse {
             columns: result.columns,
             rows: result

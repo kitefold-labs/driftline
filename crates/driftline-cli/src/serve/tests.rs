@@ -723,7 +723,7 @@ async fn sql_queries_succeed_and_each_refusal_has_its_own_code() {
                 .await
                 .unwrap_err()
         ),
-        ErrorCode::Internal
+        ErrorCode::InvalidArgument
     );
 
     // A query that runs out of time is cut off, and the world goes on ticking meanwhile.
@@ -738,6 +738,35 @@ async fn sql_queries_succeed_and_each_refusal_has_its_own_code() {
         ticks.load(Ordering::SeqCst) >= before + 10,
         "ticks stalled during a query"
     );
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_poisoned_store_is_an_internal_error_not_a_bad_query() {
+    let world = busy_world(HOSTED_SEED);
+    let initial = Snapshot::of(&world);
+    // The interval keeps the store that is poisoned below in use.
+    let settings = Settings {
+        store_interval_ticks: 1_000,
+        ..hosted_settings()
+    };
+    let (_feed, host) = hosted(&world, settings);
+    let handle = host.handle.clone();
+    let interval = Duration::from_millis(5);
+    let server = Server::start_hosted(interval, initial, move || initial, Some(host)).await;
+
+    let store = handle
+        .store()
+        .await
+        .expect("telemetry is up")
+        .expect("a store");
+    let poisoner = std::thread::spawn(move || {
+        let _held = store.lock().expect("not poisoned yet");
+        panic!("poison the store");
+    });
+    assert!(poisoner.join().is_err());
+    let err = sql(&experiment(&server), "SELECT 1").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Internal);
     server.stop().await.expect("a clean stop");
 }
 

@@ -221,8 +221,9 @@ recorder is also the source the health matrix of the metrics work will read.
   an error status (`failed_precondition` or `internal`).
 - **`QueryPhylogenySql`** runs one `SELECT` on the sealed store on a blocking worker.
   `NotReadOnly` answers `permission_denied`, `RowLimit` `resource_exhausted`, `Timeout`
-  `deadline_exceeded`; any other store error answers `internal`. The store is a snapshot, so
-  a query can be up to `store_interval_ticks` ticks behind.
+  `deadline_exceeded`, `Memory` `internal`, and `Db`, a query DuckDB rejects such as one
+  naming an unknown column, `invalid_argument`. The store is a snapshot, so a query can be up
+  to `store_interval_ticks` ticks behind.
 - **`GetGenomeByHash`** answers from `GenotypeTree::genome_by_hash` on the telemetry thread,
   the only genome store in `serve`, with the genome's canonical encoding. An unknown hash,
   or one the tree has folded away, is `not_found`; a hash of the wrong length is
