@@ -523,3 +523,30 @@ fn errors_name_what_went_wrong() {
     );
     assert!(std::error::Error::source(&e).is_none());
 }
+
+#[test]
+fn every_replay_error_displays_its_details() {
+    let errors = [
+        ReplayError::RulesInvalid("bad".into()),
+        ReplayError::StartState { tick: 4 },
+        ReplayError::OutsideEpoch { tick: 5 },
+        ReplayError::WalSequence {
+            expected: 1,
+            found: 3,
+        },
+        ReplayError::ChainTicks {
+            expected: 6,
+            found: 8,
+        },
+        ReplayError::Diverged(Divergence::Global { tick: 7 }),
+        ReplayError::Diverged(Divergence::Root { tick: 8 }),
+        ReplayError::Diverged(Divergence::EventDigest { tick: 9 }),
+        ReplayError::Perturbation(driftline_core::PerturbationError::PoolOverflow),
+    ];
+    for (error, needle) in errors.iter().zip([
+        "bad", "tick 4", "tick 5", "seq 1", "found 8", "tick 7", "tick 8", "tick 9", "overflow",
+    ]) {
+        assert!(error.to_string().contains(needle), "{error}");
+    }
+    assert!(std::error::Error::source(&errors[8]).is_some());
+}

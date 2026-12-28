@@ -240,3 +240,56 @@ fn without_perturbations_step_with_is_step() {
     b.step_with(6, &[], &mut ()).expect("nothing to apply");
     assert_eq!(a.hash(), b.hash());
 }
+
+#[test]
+fn every_error_names_what_was_wrong() {
+    let errors = [
+        PerturbationError::UnsupportedKind(9),
+        PerturbationError::UnknownElement(7),
+        PerturbationError::TileOutOfRange { tile: 3 },
+        PerturbationError::CellOutOfRange { x: 200, y: 1 },
+        PerturbationError::NegativeAmount,
+        PerturbationError::PoolOverflow,
+        PerturbationError::NotInFuture {
+            apply_tick: 2,
+            tick: 5,
+        },
+        PerturbationError::Unordered { seq: 4 },
+        PerturbationError::Encoding(driftline_core::CanonError::Truncated),
+    ];
+    let texts: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    for needle in [
+        "kind 9",
+        "number 7",
+        "tile 3",
+        "(200, 1)",
+        "negative",
+        "overflow",
+        "apply tick 2",
+        "seq",
+        "truncated",
+    ] {
+        assert!(
+            texts.iter().any(|t| t.contains(needle)),
+            "{needle}: {texts:?}"
+        );
+    }
+    let sources: Vec<bool> = errors
+        .iter()
+        .map(|e| std::error::Error::source(e).is_some())
+        .collect();
+    assert_eq!(sources.iter().filter(|s| **s).count(), 1);
+}
+
+#[test]
+fn applying_to_a_missing_cell_is_an_error() {
+    let mut w = world();
+    let off = Perturbation {
+        x: 500,
+        ..p(0, 1, 0, 1)
+    };
+    assert_eq!(
+        w.step_with(1, &[off], &mut ()),
+        Err(PerturbationError::CellOutOfRange { x: 500, y: 4 })
+    );
+}

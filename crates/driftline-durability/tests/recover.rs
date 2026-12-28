@@ -11,7 +11,7 @@ use driftline_core::replay::{Divergence, ReplayError};
 use driftline_core::{EpochStart, HashRecord};
 use driftline_durability::log::{LogFile, scan};
 use driftline_durability::store::Store;
-use driftline_durability::{DurableError, Request, recover};
+use driftline_durability::{DurableError, Request, recover, replay_dir};
 
 const END: u64 = 12;
 
@@ -447,4 +447,74 @@ fn recovery_reports_what_it_found() {
         (false, false, 0, 8, 8)
     );
     assert_eq!(d.tick(), 8);
+}
+
+#[test]
+fn replay_dir_verifies_every_epoch_without_changing_the_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    changing(dir.path(), TAU_SMALL, TAU_DEFAULT, None);
+    let chain = Store::new(dir.path()).chain_path();
+    // A torn tail is reported by `recover`, which cuts it; `replay_dir` leaves it alone.
+    let size = std::fs::metadata(&chain).expect("stat").len();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&chain)
+        .expect("opens")
+        .set_len(size - 1)
+        .expect("cuts");
+    let mut events = Events::default();
+    let done = replay_dir(dir.path(), &cfg(100), None, &mut events).expect("verifies");
+    assert_eq!((done.tick, done.epochs, done.macro_ticks), (END - 2, 2, 5));
+    assert_eq!(
+        events.epochs,
+        [
+            EpochStart {
+                tick: 0,
+                epoch_id: 0
+            },
+            EpochStart {
+                tick: 6,
+                epoch_id: 1
+            }
+        ]
+    );
+    assert_eq!(std::fs::metadata(&chain).expect("stat").len(), size - 1);
+    // Up to a tick inside the first epoch, only that epoch is replayed.
+    let done = replay_dir(dir.path(), &cfg(100), Some(5), &mut ()).expect("verifies");
+    assert_eq!((done.tick, done.epochs, done.macro_ticks), (4, 1, 2));
+}
+
+#[test]
+fn replay_dir_reports_a_tampered_log_and_a_missing_start_checkpoint() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    finished_run(dir.path(), 100);
+    rewrite_chain(dir.path(), |records| {
+        let mut record = HashRecord::decode(&mut Reader::new(&records[3][1..])).expect("hash");
+        record.events_digest[0] ^= 1;
+        records[3].truncate(1);
+        record.encode(&mut records[3]);
+    });
+    let err = replay_dir(dir.path(), &cfg(100), None, &mut ()).expect_err("mismatch");
+    assert!(
+        matches!(
+            err,
+            DurableError::Replay(ReplayError::Diverged(Divergence::EventDigest { tick: 6 }))
+        ),
+        "{err}"
+    );
+    std::fs::remove_file(
+        dir.path()
+            .join("checkpoints")
+            .join(format!("{:020}.ckpt", 0)),
+    )
+    .expect("removes");
+    assert!(matches!(
+        replay_dir(dir.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::NoCheckpoint)
+    ));
+    let empty = tempfile::tempdir().expect("temp dir");
+    assert!(matches!(
+        replay_dir(empty.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::Uninitialised)
+    ));
 }
