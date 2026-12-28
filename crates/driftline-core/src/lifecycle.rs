@@ -165,7 +165,8 @@ pub fn resolve(
 /// the next `EntityId` from `next_entity_id` and its genotype: a changed genome is interned,
 /// an unchanged one adds to the parent's live count, so a genotype is recorded only when
 /// replication changed the genome. A new genotype takes the parent's species unless it is
-/// too far from that species' representative ([`GenotypeTable::intern_child`]). The children are then merged into `organisms`.
+/// too far from that species' representative ([`GenotypeTable::intern_child`]). The
+/// children are then merged into `organisms`.
 ///
 /// Call it for each tile in `TileId` order, with nothing else running: ids then depend only
 /// on tile order and parent order. `next_entity_id` must be above every id in use, which
