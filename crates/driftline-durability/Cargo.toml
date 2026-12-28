@@ -1,0 +1,19 @@
+[package]
+name = "driftline-durability"
+description = "Perturbation log, checkpoints, hash-chain log and crash recovery for Driftline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Depends on the core only: no telemetry, no network. The pure parts (the chain, the
+# replay verifier) live in core; this crate does the file I/O around them.
+[dependencies]
+blake3 = { version = "1.8.9", default-features = false }
+driftline-core = { path = "../driftline-core" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

@@ -636,6 +636,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "driftline-durability"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "driftline-core",
+ "tempfile",
+]
+
+[[package]]
 name = "driftline-proto"
 version = "0.1.0"
 dependencies = [
