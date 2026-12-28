@@ -246,10 +246,8 @@ impl ExperimentService for Handlers {
         .await
         .map_err(|e| ConnectError::internal(format!("the shadow run stopped: {e}")))?;
         let (comparison, live, live_genotypes) = compared.map_err(|e| match e {
-            CompareError::Shadow(driftline_core::ShadowError::Unsupported(column)) => {
-                ConnectError::failed_precondition(format!(
-                    "the tape has a non-zero {column} count, which the shadow cannot apply"
-                ))
+            CompareError::Shadow(e @ driftline_core::ShadowError::Unsupported(_)) => {
+                ConnectError::failed_precondition(e.to_string())
             }
             e => ConnectError::internal(e.to_string()),
         })?;
