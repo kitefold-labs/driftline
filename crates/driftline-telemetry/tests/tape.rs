@@ -226,3 +226,33 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
     recorder.observe(1, &birth(0));
     assert_eq!(recorder.finish().unwrap_err(), TapeError::OutOfOrder);
 }
+
+#[test]
+fn recorder_splits_births_by_whether_there_is_a_second_parent() {
+    use driftline_core::{BirthRecord, GenotypeId};
+    let birth = |parent_b| BirthRecord {
+        tile: 3,
+        parent: GenotypeId(0),
+        parent_b,
+        child: GenotypeId(0),
+        is_new: false,
+        born: None,
+    };
+    let mut recorder = TapeRecorder::new();
+    recorder.observe(1, &birth(Some(GenotypeId(1))));
+    recorder.observe(1, &birth(None));
+    recorder.observe(1, &birth(Some(GenotypeId(1))));
+    assert_eq!(
+        recorder.finish().unwrap().rows(),
+        &[TapeRow {
+            tick: 1,
+            tile: 3,
+            tier: Tier::Micro,
+            counts: Counts {
+                asexual_births: 1,
+                sexual_births: 2,
+                ..Counts::default()
+            }
+        }]
+    );
+}
