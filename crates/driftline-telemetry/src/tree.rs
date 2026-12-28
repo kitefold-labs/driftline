@@ -187,9 +187,10 @@ impl GenotypeTree {
             || (c.keep_ticks > 0 && node.last_seen - node.origin_tick >= c.keep_ticks)
     }
 
-    /// Removes `start` and then each ancestor left extinct and childless, merging them into
-    /// one summary per clade. Stops at the first node that is alive, has children or is
-    /// worth keeping.
+    /// Removes `start` and then each ancestor left extinct and childless, merging the
+    /// removed nodes into one summary per call. A clade folded over several calls gets
+    /// several summaries. Stops at the first node that is alive, has children or is worth
+    /// keeping.
     // shortcut: only `parent_a` keeps an ancestor in the tree; count `parent_b` as a
     // parent here when sexual reproduction (which fills it) lands.
     fn prune(&mut self, start: GenotypeId) {
