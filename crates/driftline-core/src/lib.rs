@@ -6,7 +6,9 @@
 
 pub mod activation;
 pub mod canon;
+pub mod chain;
 pub mod controller;
+pub mod epoch;
 pub mod fx;
 pub mod gene;
 pub mod genome;
@@ -17,7 +19,10 @@ pub mod ledger;
 pub mod lifecycle;
 pub mod micro;
 pub mod mutation;
+pub mod observe;
 pub mod organisms;
+pub mod perturbation;
+pub mod replay;
 pub mod rng;
 pub mod rules;
 pub mod sense;
@@ -28,7 +33,9 @@ pub mod world;
 
 pub use activation::activation;
 pub use canon::CanonError;
+pub use chain::{HashRecord, MACRO_TICK, chain_root, rules_hash};
 pub use controller::{Controller, ControllerState};
+pub use epoch::Epoch;
 pub use fx::Fx;
 pub use gene::{Condition, Gene, GeneError, GeneKind, HomologyId};
 pub use genome::{
@@ -42,7 +49,9 @@ pub use lifecycle::{
 };
 pub use micro::MicroPatch;
 pub use mutation::mutate;
+pub use observe::{AppliedPerturbation, EpochStart, EventDigest, Observer};
 pub use organisms::{Organism, Organisms};
+pub use perturbation::{Perturbation, PerturbationError, PerturbationKind};
 pub use sense::{Actions, sense_and_decide};
 pub use table::Table;
 pub use tick::{TickContext, Tile, serial_commit, serial_commit_with, tick};

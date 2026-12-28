@@ -26,6 +26,8 @@ pub enum CanonError {
     Genome(GenomeError),
     /// Two genotype entries hold the same genome.
     DuplicateGenome,
+    /// A text field is not UTF-8.
+    Text,
     /// The species are inconsistent with the genotype entries.
     Species,
     /// A chemical patch failed to decode.
@@ -59,6 +61,7 @@ impl fmt::Display for CanonError {
             Self::Version(v) => write!(f, "unsupported schema version {v}"),
             Self::Genome(e) => write!(f, "invalid genome: {e}"),
             Self::DuplicateGenome => write!(f, "two genotypes hold the same genome"),
+            Self::Text => write!(f, "a text field is not UTF-8"),
             Self::Species => write!(f, "species and representatives are inconsistent"),
             Self::Patch(e) => write!(f, "invalid patch: {e}"),
             Self::OrganismIds => write!(f, "organism ids are unsorted or repeated"),
