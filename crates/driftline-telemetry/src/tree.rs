@@ -19,9 +19,9 @@ pub struct Node {
     pub parent_b: Option<GenotypeId>,
     /// The species, from the core table for a founder and from the birth record otherwise.
     pub species: u32,
-    /// Tick the genotype first appeared.
+    /// Tick the genotype entered the tree; a later one if it was folded and came back.
     pub origin_tick: u64,
-    /// Tile it first appeared on.
+    /// Tile it entered the tree on.
     pub origin_tile: u16,
     /// Organisms carrying it now.
     pub live_count: u32,
@@ -138,16 +138,20 @@ impl GenotypeTree {
         });
     }
 
-    /// Records one birth from the core hook: a new genotype becomes a node (copying its
-    /// genome and species out of the record) and its parent gains a child, and a founded
-    /// species emits `SpeciesFounded` after the genotype's own event; the child's count goes
-    /// up. It reads only the tick and the record, never the core table.
+    /// Records one birth from the core hook: a genotype the tree does not hold becomes a
+    /// node (copying its genome and species out of the record) and its parent gains a child,
+    /// and a founded species emits `SpeciesFounded` after the genotype's own event; the
+    /// child's count goes up. A genotype that returns after it was folded is a new node; one
+    /// that returns while its extinct node is still here keeps that node, parents included.
+    /// It reads only the tick and the record, never the core table.
     ///
     /// # Panics
     /// If the record names a genotype the tree does not hold (the tree was not seeded from
     /// the same world), or the child's count overflows.
     pub fn on_birth(&mut self, tick: u64, record: &BirthRecord<'_>) {
-        if let Some(born) = record.born {
+        if let Some(born) = record.born
+            && !self.nodes.contains_key(&record.child)
+        {
             self.insert(
                 record.child,
                 born.hash,
@@ -207,9 +211,10 @@ impl GenotypeTree {
             || (c.keep_ticks > 0 && node.last_seen - node.origin_tick >= c.keep_ticks)
     }
 
-    /// Removes `start` and then each ancestor left extinct and childless, merging them into
-    /// one summary per clade. Stops at the first node that is alive, has children or is
-    /// worth keeping.
+    /// Removes `start` and then each ancestor left extinct and childless, merging the
+    /// removed nodes into one summary per call. A clade folded over several calls gets
+    /// several summaries. Stops at the first node that is alive, has children or is worth
+    /// keeping.
     // shortcut: only `parent_a` keeps an ancestor in the tree; count `parent_b` as a
     // parent here when sexual reproduction (which fills it) lands.
     fn prune(&mut self, start: GenotypeId) {

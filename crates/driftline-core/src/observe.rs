@@ -53,8 +53,8 @@ impl EventDigest {
         Self::default()
     }
 
-    /// Adds a birth: tag 0, the tick, the tile, the genotypes involved, whether the genome
-    /// was new, the species founded and the genome hash of a new genotype.
+    /// Adds a birth: tag 0, the tick, the tile, the genotypes involved, the species founded,
+    /// whether the child is its genotype's only living organism, and if so the genome hash.
     pub fn birth(&mut self, tick: u64, record: &BirthRecord<'_>) {
         let mut bytes = Vec::with_capacity(64);
         let mut w = Writer::new(&mut bytes);
@@ -67,7 +67,7 @@ impl EventDigest {
             w.u32(id.unwrap_or(0));
         }
         w.u32(record.child.0);
-        w.u8(u8::from(record.is_new));
+        w.u8(u8::from(record.born.is_some()));
         if let Some(born) = &record.born {
             bytes.extend_from_slice(born.hash);
         }
