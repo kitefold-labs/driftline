@@ -95,6 +95,7 @@ impl GenotypeTree {
             tree.events.push(SimEvent::SpeciesFounded {
                 tick: 0,
                 species,
+                parent_species: None,
                 founder,
             });
         }
@@ -152,6 +153,12 @@ impl GenotypeTree {
         if let Some(born) = record.born
             && !self.nodes.contains_key(&record.child)
         {
+            let parent = self
+                .nodes
+                .get_mut(&record.parent)
+                .expect("a birth's parent is in the tree");
+            parent.children += 1;
+            let parent_species = parent.species;
             self.insert(
                 record.child,
                 born.hash,
@@ -164,13 +171,10 @@ impl GenotypeTree {
                 self.events.push(SimEvent::SpeciesFounded {
                     tick,
                     species: species.0,
+                    parent_species: Some(parent_species),
                     founder: record.child,
                 });
             }
-            self.nodes
-                .get_mut(&record.parent)
-                .expect("a birth's parent is in the tree")
-                .children += 1;
         }
         let node = self
             .nodes

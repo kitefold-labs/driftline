@@ -157,6 +157,12 @@ fn the_store_holds_what_the_telemetry_holds() {
         tick: 9,
         epoch_id: 3,
     });
+    telemetry.tree_mut().record(SimEvent::SpeciesFounded {
+        tick: 9,
+        species: 900,
+        parent_species: Some(2),
+        founder: GenotypeId(0),
+    });
     let store = TelemetryStore::build(&telemetry, QueryLimits::default()).expect("builds");
     let one = |sql: &str| store.query(sql).expect("runs").rows[0][0].clone();
     assert_eq!(
@@ -194,6 +200,10 @@ fn the_store_holds_what_the_telemetry_holds() {
     assert_eq!(
         one("SELECT epoch_id FROM events WHERE event = 'EpochTransition'"),
         "3"
+    );
+    assert_eq!(
+        one("SELECT parent_species FROM events WHERE species = 900"),
+        "2"
     );
     let result = store
         .query("SELECT genotype, parent_a FROM genotypes WHERE genotype = 0")

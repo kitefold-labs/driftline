@@ -96,6 +96,7 @@ fn founders_are_roots_with_their_hash_and_genome() {
             SimEvent::SpeciesFounded {
                 tick: 0,
                 species: 0,
+                parent_species: None,
                 founder: GenotypeId(0),
             }
         ]
@@ -283,6 +284,7 @@ fn every_event_variant_is_logged_in_emit_order() {
         SimEvent::SpeciesFounded {
             tick: 1,
             species: 1,
+            parent_species: Some(0),
             founder: GenotypeId(0),
         },
         SimEvent::Abiogenesis {

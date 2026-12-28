@@ -37,6 +37,8 @@ pub enum SimEvent {
         tick: u64,
         /// The new species.
         species: u32,
+        /// The species of the founder's first parent; `None` for a species of the seeded table.
+        parent_species: Option<u32>,
         /// Its first genotype.
         founder: GenotypeId,
     },

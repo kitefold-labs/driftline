@@ -228,7 +228,8 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
   `SpeciesFounded`, `Abiogenesis`, `Perturbation`, `EpochTransition`, in one ordered log.
   A run emits `GenotypeCreated` today (founders at tick 0, then every genotype that enters
   the tree) and `SpeciesFounded` (one per species of the seeded table at tick 0, then one per
-  birth whose record says it founded a species).
+  birth whose record says it founded a species, with the parent's species as
+  `parent_species`).
   `GenotypeExtinct` is emitted by `GenotypeTree::on_release`, which nothing calls until
   death exists. The other four are stored and queryable, but the mechanics that produce
   them are not built yet; they enter the log through `GenotypeTree::record`.
