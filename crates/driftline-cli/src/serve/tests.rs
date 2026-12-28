@@ -306,6 +306,35 @@ fn tick_loop_publishes_each_step_and_stops_when_the_last_reader_is_gone() {
     assert!(rx_slot.is_none());
 }
 
+#[test]
+fn tick_loop_does_not_catch_up_after_a_stall() {
+    let interval = Duration::from_millis(20);
+    let snap = |tick| Snapshot {
+        tick,
+        hash: [0; 32],
+    };
+    let (tx, rx) = watch::channel(snap(0));
+    let mut rx_slot = Some(rx);
+    let mut tick = 0;
+    let mut stall_end = Instant::now();
+    tick_loop(&tx, interval, || {
+        tick += 1;
+        if tick == 1 {
+            // Ten intervals pass during this tick.
+            std::thread::sleep(interval * 10);
+            stall_end = Instant::now();
+        }
+        if tick == 5 {
+            rx_slot = None;
+        }
+        snap(tick)
+    });
+    // Tick 2 is late and runs at once; ticks 3, 4 and 5 each wait an interval.
+    let elapsed = stall_end.elapsed();
+    assert!(elapsed >= interval * 3, "4 ticks in {elapsed:?}");
+    assert!(rx_slot.is_none());
+}
+
 #[tokio::test]
 async fn a_tick_thread_that_panics_stops_the_server_with_an_error() {
     let mut ticks = 0;
@@ -942,7 +971,8 @@ async fn a_polled_tiny_benchmark_is_a_cached_non_protocol_matrix() {
     // The tick thread keeps ticking while the job runs.
     let started = ticks.load(Ordering::SeqCst);
     let mut json = None;
-    for _ in 0..3_000 {
+    // Up to five minutes: coverage builds run the benchmark many times slower.
+    for _ in 0..15_000 {
         tokio::time::sleep(Duration::from_millis(20)).await;
         match client
             .get_health_matrix(GetHealthMatrixRequest::default())

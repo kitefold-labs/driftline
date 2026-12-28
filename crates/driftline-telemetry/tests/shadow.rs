@@ -6,8 +6,8 @@ mod common;
 use common::RULES;
 use driftline_core::rules::Rules;
 use driftline_core::{
-    BirthRecord, DeathRecord, GenotypeId, GenotypeTable, ShadowControl, ShadowError, ShadowRow,
-    ShadowSink, ShadowTier,
+    BirthRecord, DeathRecord, GenotypeId, GenotypeTable, NewGenotype, ShadowControl, ShadowError,
+    ShadowRow, ShadowSink, ShadowTier, SpeciesId,
 };
 use driftline_telemetry::{
     Counts, GenotypeTree, TapeMismatch, TapeRecorder, TapeRow, TelemetryConfig, Tier, compare,
@@ -157,7 +157,6 @@ fn the_recorder_folds_deaths_and_births_of_a_row_in_either_order() {
         parent: GenotypeId(0),
         parent_b: None,
         child: GenotypeId(0),
-        is_new: false,
         born: None,
         founded: None,
     };
@@ -314,7 +313,7 @@ fn a_released_genotype_born_again_revives_its_node_with_genome_and_species() {
     let species = tree.node(GenotypeId(0)).unwrap().species;
     tree.on_release(1, GenotypeId(0));
     assert_eq!(tree.node(GenotypeId(0)).unwrap().live_count, 0);
-    // The core table keeps the extinct genotype, so its next birth has no `born`.
+    // The core table keeps the extinct genotype and reports it again when it comes back.
     tree.on_birth(
         2,
         &BirthRecord {
@@ -322,8 +321,11 @@ fn a_released_genotype_born_again_revives_its_node_with_genome_and_species() {
             parent: GenotypeId(0),
             parent_b: None,
             child: GenotypeId(0),
-            is_new: false,
-            born: None,
+            born: Some(NewGenotype {
+                hash: &g.hash(),
+                genome: &g,
+                species: SpeciesId(species),
+            }),
             founded: None,
         },
     );

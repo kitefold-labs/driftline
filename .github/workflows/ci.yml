@@ -48,6 +48,9 @@ jobs:
   test:
     name: test (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    env:
+      # Linking the tests with DuckDB's debug info runs the ARM runner out of memory.
+      CARGO_PROFILE_DEV_DEBUG: 0
     strategy:
       fail-fast: false
       matrix:
