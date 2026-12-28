@@ -8,6 +8,7 @@
 pub mod census;
 mod durability;
 pub mod event;
+pub mod metrics;
 pub mod store;
 pub mod tape;
 pub mod tier;

@@ -189,8 +189,8 @@ gRPC and gRPC-Web (default `127.0.0.1:8650`; it prints `listening on <address>` 
 on ctrl-c). The world ticks on its own thread at 20 ticks/s. `grpc.health.v1.Health/Check`
 answers `SERVING` for `""` and for each of the three services. `GetStateHash` returns the
 last tick and its state hash. `RunShadowControl`, `QueryPhylogenySql` and `GetGenomeByHash`
-are served from the telemetry described below; every other method answers `unimplemented`
-until the work that owns it lands.
+are served from the telemetry described below, and `GetHealthMatrix` (polled) from the
+metrics below; every other method answers `unimplemented` until the work that owns it lands.
 
 **A slow client cannot delay a tick.** The tick thread owns the `World` and publishes
 `{tick, hash}` through a `tokio::sync::watch` channel that never waits for a reader.
@@ -210,7 +210,8 @@ and builds the sealed SQL store on demand when a query finds it older than
 the channel fills (1,024 ticks, about 50 s at 20 ticks/s), the thread stops, or a tape call
 fails, **telemetry is lost**: sending stops, the world keeps ticking, and the three methods
 below answer `unavailable`, because a shadow on a partial tape gives wrong comparisons. This
-recorder is also the source the health matrix of the metrics work will read.
+recorder is the telemetry source of the tape and tree; the health matrix runs benchmark
+worlds of its own instead.
 
 - **`RunShadowControl`** reads the latest tape snapshot, maps it with `tape::shadow_rows`,
   and replays it on a worker thread with a fresh `World` built from the served seed, rules
@@ -324,6 +325,58 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 DuckDB is bundled and compiled from C++ source: the first build takes several minutes,
 and every build needs a C++ compiler (`g++` or `clang++`). CI builds it in each job that
 builds the workspace, on x86_64 and ARM64.
+
+## Evolutionary-activity and MODES metrics
+
+`driftline_telemetry::metrics` computes the statistics that show whether evolution is adaptive
+and still producing novelty (design doc sections 4.8, 6.2 and 10). It is integer-only: counts
+and activity are `u64`, ratios are Q16.16 raw bits, and nothing here uses a float.
+
+- **Census** (`CensusBuilder`): folds a run's founders and its birth and death records into
+  one snapshot every `census_interval` ticks. Live and Shadow use the same builder.
+- **Activity** (`metrics::activity`): Bedau-style activity of genotypes and of genes by
+  `homology_id`, per benchmark window (total, new and active components). It resets on
+  extinction. A `GenotypeTree` fed with deaths must be built with `keep_abundance = 1` (see
+  the shadow control above); `run_seed` does so for the Shadow's tree.
+- **MODES** (`metrics::modes`): change, novelty, complexity and ecology per sub-window from
+  the Live census, with the pooled flat rule. These definitions are a maintainer decision
+  and need a maintainer's review before merge; they are in the module docs and in design doc
+  section 6.2.
+- **Pre-registered protocol** (`metrics::protocol`, maintainers only): one-sided paired
+  Wilcoxon signed-rank (exact), median difference at least 10% of the Shadow median, 20 paired
+  public seeds, p < 0.01, a 100,000-tick window. Do not tune these after seeing results.
+- **Matrix** (`HealthMatrix`, `build_matrix`): the adaptive row per tier and component type,
+  the non-plateau row per measure, and the raw numbers per seed. Meso is not built, so the
+  overall adaptive verdict is `NotAvailable` at best. The metabolic-diversity,
+  complexity-efficiency and stability-band rows are `NotComputed`.
+
+```sh
+cargo run --release -p driftline-cli -- bench-health path/to/rules.toml [--tiles K] [--organisms M]
+```
+
+`bench-health` runs 20 seeds of Live and Shadow for 100,000 ticks (about an hour on one core
+at the 1,000 ticks/s target; seeds run on parallel threads) and prints the matrix as JSON,
+with its `provenance`.
+
+**`GetHealthMatrix` is polled.** The first call starts the same benchmark on a worker thread
+of its own (never the tick thread) and answers `unavailable` with a `retry-after` header, as
+does every call until it ends. Call, wait, call again, until a matrix or a typed error comes
+back; after that every call returns the same cached result (`failed_precondition` if the
+served rules and shape cannot build a benchmark world, `internal` otherwise). The request
+chooses nothing, and the benchmark builds fresh worlds from the served rules and shape and
+never touches the served one. The response carries the provenance, both overall verdicts and
+the whole matrix as JSON in `matrix_json`.
+
+**The `test-protocol` feature** (`driftline-cli`, which turns on the feature of
+`driftline-telemetry`) adds hidden `--ticks N` and `--seeds N` flags to `bench-health` and
+`serve`, for **tests and scripted clients only. Never use it in a release build.** A matrix
+made with them has provenance `NonProtocol` and the verdict `NotScored`: its per-row numbers
+are filled in, but it is not a benchmark result. Without the feature the flags do not exist
+(exit 2) and the protocol always applies. The flags are not in the usage text.
+
+```sh
+cargo run -p driftline-cli --features test-protocol -- serve rules.toml --seed 1 --ticks 200 --seeds 3
+```
 
 ## Organism storage and the spatial grid
 

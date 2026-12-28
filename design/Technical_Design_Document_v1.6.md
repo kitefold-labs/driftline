@@ -363,6 +363,8 @@ pub enum SimEvent {
 
 **Statistics.** Evolutionary activity is computed for two component types: genotypes, and individual genes identified by `homology_id`. Both come from the census.
 
+*Settled in the implementation.* Activity is Bedau-style: a component's activity at a census step is its activity at the step before plus its abundance, while it is present, and it resets to 0 when it goes extinct (a reappearance starts a new history); a gene's abundance is the sum of the abundances of the genotypes that carry it. There is no neutral threshold: the Live-minus-Shadow paired difference is the neutral correction. The report per benchmark window holds the total activity at the window end, the new activity over the window and the number of active components. Live and Shadow censuses come from the same builder, fed by each run's birth and death hook; the Shadow's genotype tree, which receives deaths, is built with `keep_abundance = 1`. Implemented in `driftline_telemetry::metrics`.
+
 ### 4.9 Test Strategy
 *   **Ledger property tests:** random worlds and random perturbations, with all three matter ledgers and the energy budget asserted every tick.
 *   **Differential determinism:** the same seed and log run natively on x86_64 and ARM64 and under a headless WASM runtime, comparing the state-hash chain.
@@ -447,10 +449,12 @@ Every agent-submitted pull request to `rules.toml` or `driftline-core` must pass
     *   No throughput regression, measured natively by instruction count or on dedicated hardware rather than wall-clock time on shared runners.
 2.  **Ecological Health Matrix:**
     *   *Adaptive signal:* significant excess over `ShadowControl` at both tiers, with the test, effect-size threshold and seed count fixed in advance.
+        *   *Fixed in advance (maintainer decision, `metrics/protocol.rs`; only maintainers may change it):* one-sided paired Wilcoxon signed-rank test, exact, zero differences dropped; the statistic per seed is the total activity at the window end, Live minus Shadow, per tier and component type; the median paired difference must be positive and at least 10% of the Shadow median; 20 paired public seeds (`1..=20`); p < 0.01. The window is 100,000 ticks in sub-windows of 10,000, with a census every 100 ticks. The overall verdict is `Pass` only if every tier and component type passes, `Fail` if any available one fails, and `NotAvailable` while a tier (Meso today) cannot be computed. A benchmark run with other parameters (a test build) is marked non-protocol and is never scored.
     *   *Metabolic diversity:* Shannon entropy of active metabolic strategies above a floor.
     *   *Complexity efficiency:* genome length growth must correlate with net energy harvesting efficiency.
     *   *Stability band:* population variance within configured limits.
     *   *Non-plateau:* change, novelty, complexity and ecology measures (the MODES family) must not flatline over the benchmark window.
+        *   *Definitions (maintainer decision, to be reviewed by a maintainer; `metrics/modes.rs`):* computed from the Live census per sub-window. Change: genotypes and genes whose presence flipped between consecutive census steps. Novelty: genotypes, genes and species first seen. Complexity: abundance-weighted mean genome length in genes. Ecology: Shannon entropy of genotype abundances in bits. Series are pooled across seeds (summed per sub-window); change and novelty are flat if the last half sums to 0, complexity and ecology if the series is constant; the row passes only if all four are non-flat.
 3.  **Process safeguards:**
     *   CI generates the benchmark report itself. Agent-supplied results are never trusted.
     *   Metric definitions, CI configuration and this gate are owned by maintainers; a pull request that touches them cannot be agent-authored.

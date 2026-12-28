@@ -2,6 +2,7 @@
 //! world to its state hash, benchmarks that run against a recorded baseline, and serves
 //! a seeded world over `ConnectRPC`.
 
+mod bench_health;
 mod durable;
 mod serve;
 mod shadow;
@@ -15,6 +16,7 @@ use std::time::Instant;
 
 use driftline_core::World;
 use driftline_core::rules::Rules;
+use driftline_telemetry::metrics::RunParams;
 use serde::{Deserialize, Serialize};
 
 const USAGE: &str = "\
@@ -24,6 +26,7 @@ usage: driftline-cli validate-rules <rules.toml>
        driftline-cli replay <data-dir> [--to-tick N]
        driftline-cli recover <data-dir>
        driftline-cli shadow <rules.toml> --seed N --ticks N [--tiles K] [--organisms M]
+       driftline-cli bench-health <rules.toml> [--tiles K] [--organisms M]
        driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]
        driftline-cli serve <rules.toml> --seed N [--listen ADDR]   (default 127.0.0.1:8650)";
 
@@ -98,6 +101,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
         "bench",
         "serve",
         "shadow",
+        "bench-health",
         "replay",
         "recover",
     ]
@@ -131,9 +135,13 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
             durable::recover_cmd(Path::new(path))
         };
     }
+    if command == "bench-health" {
+        return bench_health_command(path, options);
+    }
     let seed = options.required("--seed").map_err(Failure::Usage)?;
     if command == "serve" {
         let listen = options.take("--listen").map_err(Failure::Usage)?;
+        let params = run_params(&mut options)?;
         options.finish().map_err(Failure::Usage)?;
         let listen = listen.unwrap_or(serve::DEFAULT_LISTEN);
         let listen: SocketAddr = listen.parse().map_err(|_| {
@@ -148,6 +156,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
             &rules,
             (TILES, ORGANISMS),
             listen,
+            params,
         )
         .map_err(Failure::Failed);
     }
@@ -179,16 +188,10 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     bench(path, &rules, seed, ticks, baseline.as_ref(), max_slowdown)
 }
 
-/// `shadow`: a seeded world and its neutral control, compared.
-fn shadow_command(
-    path: &str,
-    mut options: Options<'_>,
-    seed: u64,
-    ticks: u64,
-) -> Result<(), Failure> {
+/// The `--tiles` and `--organisms` options: the world's shape, with the defaults of `run`.
+fn shape_options(options: &mut Options<'_>) -> Result<(u16, u32), Failure> {
     let tiles = options.number("--tiles").map_err(Failure::Usage)?;
     let organisms = options.number("--organisms").map_err(Failure::Usage)?;
-    options.finish().map_err(Failure::Usage)?;
     let tiles = tiles.map_or(Ok(TILES), u16::try_from).map_err(|_| {
         Failure::Usage(format!("--tiles must be a whole number up to {}", u16::MAX))
     })?;
@@ -200,8 +203,60 @@ fn shadow_command(
                 u32::MAX
             ))
         })?;
+    Ok((tiles, organisms))
+}
+
+/// `shadow`: a seeded world and its neutral control, compared.
+fn shadow_command(
+    path: &str,
+    mut options: Options<'_>,
+    seed: u64,
+    ticks: u64,
+) -> Result<(), Failure> {
+    let shape = shape_options(&mut options)?;
+    options.finish().map_err(Failure::Usage)?;
     let rules = load_rules(path)?;
-    shadow::run(path, &rules, seed, ticks, (tiles, organisms))
+    shadow::run(path, &rules, seed, ticks, shape)
+}
+
+/// `bench-health`: the health matrix of the pre-registered benchmark, as JSON.
+fn bench_health_command(path: &str, mut options: Options<'_>) -> Result<(), Failure> {
+    let shape = shape_options(&mut options)?;
+    let params = run_params(&mut options)?;
+    options.finish().map_err(Failure::Usage)?;
+    let rules = load_rules(path)?;
+    bench_health::run(path, &rules, shape, &params)
+}
+
+/// The benchmark parameters of `bench-health` and `serve`: always the pre-registered
+/// protocol, except in a `test-protocol` build, which also takes the hidden `--ticks N` and
+/// `--seeds N` (seeds `1..=N`) and runs a tiny benchmark whose matrix is marked
+/// non-protocol and never scored.
+#[cfg(feature = "test-protocol")]
+fn run_params(options: &mut Options<'_>) -> Result<RunParams, Failure> {
+    let ticks = options.number("--ticks").map_err(Failure::Usage)?;
+    let seeds = options.number("--seeds").map_err(Failure::Usage)?;
+    if ticks.is_none() && seeds.is_none() {
+        return Ok(RunParams::protocol());
+    }
+    let protocol = RunParams::protocol();
+    let ticks = ticks.unwrap_or(protocol.ticks());
+    let seeds = seeds.map_or(Ok(protocol.seed_count()), u32::try_from);
+    match seeds {
+        Ok(seeds) if ticks >= 1 && seeds >= 1 => Ok(RunParams::overridden(ticks, seeds)),
+        _ => Err(Failure::Usage(
+            "--ticks and --seeds must be whole numbers of at least 1 (--seeds up to 4294967295)"
+                .into(),
+        )),
+    }
+}
+
+/// Without `test-protocol` the parameters are always the protocol's, and `--ticks` and
+/// `--seeds` are unknown options.
+#[cfg(not(feature = "test-protocol"))]
+#[allow(clippy::unnecessary_wraps)]
+fn run_params(_options: &mut Options<'_>) -> Result<RunParams, Failure> {
+    Ok(RunParams::protocol())
 }
 
 /// `run`: a plain run to a state hash, or with `--data-dir` a durable one.

@@ -9,6 +9,8 @@
 //! `tokio::sync::broadcast` channel, where a lagging receiver loses messages instead of
 //! making the sender wait.
 
+mod health;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,6 +32,7 @@ use driftline_proto::v1::{
     StreamTileDeltasRequest, StreamTileDeltasResponse, WORLD_CONTROL_SERVICE_SERVICE_NAME,
     WorldControlService, WorldControlServiceExt,
 };
+use driftline_telemetry::metrics::RunParams;
 use driftline_telemetry::{QueryError, Telemetry};
 use tokio::sync::{oneshot, watch};
 
@@ -89,6 +92,8 @@ pub(crate) struct Host {
     pub(crate) rules: Rules,
     pub(crate) seed: u64,
     pub(crate) shape: (u16, u32),
+    /// The health benchmark, started by the first `GetHealthMatrix` call.
+    pub(crate) health: Arc<health::HealthJob>,
 }
 
 /// The handlers of all three services. Methods that later work will fill in answer
@@ -309,11 +314,19 @@ impl ExperimentService for Handlers {
             ..Default::default()
         })
     }
-    not_built!(
-        get_health_matrix,
-        GetHealthMatrixRequest,
-        GetHealthMatrixResponse
-    );
+
+    /// The cached health matrix, polled: the first call starts the benchmark on a worker
+    /// thread of its own, and every call until it ends is `unavailable` with a `retry-after`
+    /// header. The request chooses nothing. A failure is cached as a typed error. See the
+    /// `health` module.
+    async fn get_health_matrix(
+        &self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, GetHealthMatrixRequest>,
+    ) -> ServiceResult<GetHealthMatrixResponse> {
+        let matrix = self.host()?.health.poll()?;
+        Response::ok(health::response(&matrix))
+    }
 }
 
 /// The router with the three services and `grpc.health.v1.Health`, which answers
@@ -366,7 +379,8 @@ async fn serve_on(
 
 /// Binds `listen`, prints `listening on <address>` and serves `world` until ctrl-c.
 /// `rules` and `shape` (tiles, founders per tile) are what `world` was built from, which a
-/// shadow control needs to build its own world.
+/// shadow control and the health benchmark need to build worlds of their own. `params` are the
+/// health benchmark's, fixed for the server's life.
 ///
 /// # Errors
 /// If the address cannot be bound, the server fails, or the tick thread stops.
@@ -375,6 +389,7 @@ pub(crate) fn run(
     rules: &Rules,
     shape: (u16, u32),
     listen: SocketAddr,
+    params: RunParams,
 ) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -397,6 +412,7 @@ pub(crate) fn run(
             rules: rules.clone(),
             seed,
             shape,
+            health: health::HealthJob::new(rules.clone(), shape, params),
         };
         let step = move || {
             let hash = feed.tick(&mut world);
