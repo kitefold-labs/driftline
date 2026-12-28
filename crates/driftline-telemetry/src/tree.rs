@@ -64,6 +64,9 @@ impl GenotypeTree {
     /// at tick 0 for every species in the table. `tile_of` says which tile each one first
     /// appeared on. This is the only place the tree reads the table: births carry their
     /// species in the record.
+    ///
+    /// # Panics
+    /// If a species in the table has no representative (a corrupt table).
     #[must_use]
     pub fn from_table(
         table: &GenotypeTable,
@@ -79,7 +82,7 @@ impl GenotypeTree {
         };
         for (id, g) in table.iter() {
             let tile = tile_of(id);
-            tree.insert(id, &g.hash, &g.genome, [None, None], g.species.0, 0, tile);
+            tree.insert(id, &g.hash, &g.genome, [None, None], g.species.0, (0, tile));
             if let Some(node) = tree.nodes.get_mut(&id) {
                 node.live_count = g.live_count;
                 node.peak_abundance = g.live_count;
@@ -105,8 +108,7 @@ impl GenotypeTree {
         genome: &Genome,
         parents: [Option<GenotypeId>; 2],
         species: u32,
-        tick: u64,
-        tile: u16,
+        (tick, tile): (u64, u16),
     ) {
         self.nodes.insert(
             id,
@@ -152,8 +154,7 @@ impl GenotypeTree {
                 born.genome,
                 [Some(record.parent), record.parent_b],
                 born.species.0,
-                tick,
-                record.tile,
+                (tick, record.tile),
             );
             if let Some(species) = record.founded {
                 self.events.push(SimEvent::SpeciesFounded {
