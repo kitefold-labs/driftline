@@ -388,7 +388,7 @@ pub(crate) fn run(
         let addr = bound.local_addr().map_err(|e| e.to_string())?;
         println!("listening on {addr}");
         let initial = Snapshot::of(&world);
-        let seed = initial_seed(&world);
+        let seed = world.state().seed;
         let settings = telemetry::Settings::default();
         let seeded = Telemetry::new(&world, settings.config.clone());
         let (feed, handle) = telemetry::start(seeded, (initial.tick, initial.hash), settings)
@@ -414,11 +414,6 @@ pub(crate) fn run(
         })
         .await
     })
-}
-
-/// The seed the world was built from.
-fn initial_seed(world: &World) -> u64 {
-    world.state().seed
 }
 
 #[cfg(test)]
