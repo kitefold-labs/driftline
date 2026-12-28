@@ -202,8 +202,9 @@ unchanged.
 
 **The hook.** `World::step_observed(ticks, &mut |tick, record| ..)` calls the observer for
 every birth, in commit order, with a `BirthRecord { tile, parent, parent_b, child,
-born }`. `born` is `Some(NewGenotype { hash, genome })` exactly when the child's genome is
-new to the table. The record borrows the genotype table for the call, so an observer
+born }`. `born` is `Some(NewGenotype { hash, genome })` exactly when the child is the
+only living organism of its genotype: the genome is new, or had died out and came back.
+The record borrows the genotype table for the call, so an observer
 copies what it keeps; core allocates nothing for it. `World::step`, `serial_commit` and
 `commit_births` call the same code with a no-op observer. `parent_b` is `None` until sexual
 reproduction exists.
@@ -218,7 +219,7 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 
 - **Events** (`SimEvent`, integers only): `GenotypeCreated`, `GenotypeExtinct`,
   `SpeciesFounded`, `Abiogenesis`, `Perturbation`, `EpochTransition`, in one ordered log.
-  A run emits `GenotypeCreated` today (founders at tick 0, then every new genotype).
+  A run emits `GenotypeCreated` today (founders at tick 0, then every genotype that enters the tree).
   `GenotypeExtinct` is emitted by `GenotypeTree::on_release`, which nothing calls until
   death exists. The other four are stored and queryable, but the mechanics that produce
   them are not built yet; they enter the log through `GenotypeTree::record`.

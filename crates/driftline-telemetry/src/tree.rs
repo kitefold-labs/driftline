@@ -19,9 +19,9 @@ pub struct Node {
     pub parent_b: Option<GenotypeId>,
     /// Species, 0 until species exist.
     pub species: u32,
-    /// Tick the genotype first appeared.
+    /// Tick the genotype entered the tree; a later one if it was folded and came back.
     pub origin_tick: u64,
-    /// Tile it first appeared on.
+    /// Tile it entered the tree on.
     pub origin_tile: u16,
     /// Organisms carrying it now.
     pub live_count: u32,
@@ -123,14 +123,18 @@ impl GenotypeTree {
         });
     }
 
-    /// Records one birth from the core hook: a new genotype becomes a node (copying its
-    /// genome out of the record) and its parent gains a child; the child's count goes up.
+    /// Records one birth from the core hook: a genotype the tree does not hold becomes a
+    /// node (copying its genome out of the record) and its parent gains a child; the child's
+    /// count goes up. A genotype that returns after it was folded is a new node; one that
+    /// returns while its extinct node is still here keeps that node, parents included.
     ///
     /// # Panics
     /// If the record names a genotype the tree does not hold (the tree was not seeded from
     /// the same world), or the child's count overflows.
     pub fn on_birth(&mut self, tick: u64, record: &BirthRecord<'_>) {
-        if let Some(born) = record.born {
+        if let Some(born) = record.born
+            && !self.nodes.contains_key(&record.child)
+        {
             self.insert(
                 record.child,
                 born.hash,
