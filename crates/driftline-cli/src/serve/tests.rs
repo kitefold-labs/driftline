@@ -664,7 +664,7 @@ async fn a_shadow_runs_off_the_tick_thread() {
     server.stop().await.expect("a clean stop");
 }
 
-/// Waits until the served world has passed `tick`, and returns the sql client's answer.
+/// Runs `text` on the server and returns the rows as strings.
 async fn sql(
     client: &ExperimentServiceClient<HttpClient>,
     text: &str,
