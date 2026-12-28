@@ -231,7 +231,8 @@ fn bench_health_command(path: &str, mut options: Options<'_>) -> Result<(), Fail
 /// The benchmark parameters of `bench-health` and `serve`: always the pre-registered
 /// protocol, except in a `test-protocol` build, which also takes the hidden `--ticks N` and
 /// `--seeds N` (seeds `1..=N`) and runs a tiny benchmark whose matrix is marked
-/// non-protocol and never scored.
+/// non-protocol and never scored. `N` ticks must split evenly into the ten sub-windows, or
+/// the last one could hold no census step and read as zeros; below 10, each tick is its own.
 #[cfg(feature = "test-protocol")]
 fn run_params(options: &mut Options<'_>) -> Result<RunParams, Failure> {
     let ticks = options.number("--ticks").map_err(Failure::Usage)?;
@@ -243,9 +244,12 @@ fn run_params(options: &mut Options<'_>) -> Result<RunParams, Failure> {
     let ticks = ticks.unwrap_or(protocol.ticks());
     let seeds = seeds.map_or(Ok(protocol.seed_count()), u32::try_from);
     match seeds {
-        Ok(seeds) if ticks >= 1 && seeds >= 1 => Ok(RunParams::overridden(ticks, seeds)),
+        Ok(seeds) if ticks >= 1 && (ticks < 10 || ticks % 10 == 0) && seeds >= 1 => {
+            Ok(RunParams::overridden(ticks, seeds))
+        }
         _ => Err(Failure::Usage(
-            "--ticks and --seeds must be whole numbers of at least 1 (--seeds up to 4294967295)"
+            "--ticks and --seeds must be whole numbers of at least 1 (--ticks below 10 or a \
+             multiple of 10, --seeds up to 4294967295)"
                 .into(),
         )),
     }

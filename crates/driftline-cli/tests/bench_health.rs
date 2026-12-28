@@ -123,11 +123,13 @@ mod with_the_feature {
     }
 
     #[test]
-    fn override_flags_must_be_whole_numbers_of_at_least_one() {
+    fn override_flags_out_of_range_are_usage_errors() {
         for args in [
             vec!["bench-health", RULES, "--ticks", "0"],
             vec!["bench-health", RULES, "--seeds", "0"],
             vec!["bench-health", RULES, "--seeds", "4294967296"],
+            // The last of the ten sub-windows would have no census step.
+            vec!["bench-health", RULES, "--ticks", "105"],
             vec!["bench-health", RULES, "--ticks", "x"],
             vec!["bench-health", RULES, "--ticks"],
         ] {
