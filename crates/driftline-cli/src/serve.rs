@@ -68,7 +68,8 @@ fn tick_loop(
 ) {
     let mut next = Instant::now();
     loop {
-        next += interval;
+        // Never behind the clock, so a stall is not followed by a burst of missed ticks.
+        next = (next + interval).max(Instant::now());
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
         if !publish(latest, step()) {
             return;
