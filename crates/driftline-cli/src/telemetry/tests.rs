@@ -11,8 +11,8 @@ use driftline_telemetry::{
 
 use super::*;
 
-const TILES: u16 = 3;
-const ORGANISMS: u32 = 60;
+/// Tiles and founders per tile of the worlds built here and in the `serve` tests.
+pub(crate) const SHAPE: (u16, u32) = (3, 60);
 
 /// Rules with room to divide and mutation rates high enough that genomes change.
 const RULES: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 400\n\
@@ -22,9 +22,12 @@ const RULES: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms
      deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n\
      [speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
 
-pub(super) fn world(seed: u64) -> World {
-    let rules: Rules = RULES.parse().expect("valid rules");
-    World::new(seed, &rules, TILES, ORGANISMS).expect("founders fit")
+pub(crate) fn rules() -> Rules {
+    RULES.parse().expect("valid rules")
+}
+
+pub(crate) fn world(seed: u64) -> World {
+    World::new(seed, &rules(), SHAPE.0, SHAPE.1).expect("founders fit")
 }
 
 fn settings() -> Settings {

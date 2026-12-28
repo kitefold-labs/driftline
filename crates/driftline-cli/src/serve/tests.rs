@@ -18,6 +18,7 @@ use driftline_proto::v1::{
 };
 use driftline_telemetry::{Counts, QueryLimits, TapeRow, Tier};
 
+use crate::telemetry::tests::{SHAPE, rules as busy_rules, world as busy_world};
 use crate::telemetry::{Batch, Feed, Settings};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -374,20 +375,7 @@ async fn run_reports_an_address_that_is_already_taken() {
     );
 }
 
-/// Rules that divide and mutate, and the shape of the worlds built from them below.
-const BUSY_RULES: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 400\n\
-     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
-     [division]\nmin_energy = 8\nmin_store = 2\n\
-     [mutation]\npoint_ppm = 150000\nweight_ppm = 200000\nduplication_ppm = 100000\n\
-     deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n\
-     [speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
-const SHAPE: (u16, u32) = (3, 60);
 const HOSTED_SEED: u64 = 7;
-
-fn busy_world(seed: u64) -> World {
-    let rules: Rules = BUSY_RULES.parse().expect("valid rules");
-    World::new(seed, &rules, SHAPE.0, SHAPE.1).expect("founders fit")
-}
 
 fn hosted_settings() -> Settings {
     Settings {
@@ -449,7 +437,7 @@ fn hosted(world: &World, settings: Settings) -> (Feed, Host) {
         telemetry::start(seeded, (initial.tick, initial.hash), settings).expect("thread");
     let host = Host {
         handle,
-        rules: BUSY_RULES.parse().expect("valid rules"),
+        rules: busy_rules(),
         seed: HOSTED_SEED,
         shape: SHAPE,
     };
