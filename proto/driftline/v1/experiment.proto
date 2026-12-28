@@ -32,15 +32,31 @@ message SweepResult {
 }
 
 message RunShadowControlRequest {
+  // The served world's seed. Any other value is rejected.
   uint64 seed = 1;
+  // The tick to cover: 0 for the latest published tick, or any earlier tick.
   uint64 ticks = 2;
 }
 
+// A call that finds a mismatch, or cannot run the shadow, answers with an error status
+// instead, so a response always means the shadow matched the live run.
 message RunShadowControlResponse {
   // True if the shadow's population matches the live run on every tape row.
   bool matches = 1;
   // The first mismatch, if there is one.
   string first_mismatch = 2;
+  // The tick the shadow covered.
+  uint64 tick = 3;
+  // 32-byte state hash of the live world at `tick`; empty if `tick` is not the latest
+  // published tick.
+  bytes live_hash = 4;
+  // 32-byte state hash of the shadow world at `tick`. It differs from the live hash by
+  // design.
+  bytes shadow_hash = 5;
+  // Genotypes ever created in the live run, extinct ones included.
+  uint32 live_genotypes = 6;
+  // Genotypes ever created in the shadow run.
+  uint32 shadow_genotypes = 7;
 }
 
 message QueryPhylogenySqlRequest {

@@ -180,6 +180,13 @@ impl GenotypeTree {
     /// Records one death. A genotype whose count reaches 0 emits `GenotypeExtinct` and is
     /// folded away if nothing descends from it and it is not worth keeping.
     ///
+    /// A tree fed with deaths must be built with `keep_abundance = 1`, which keeps every
+    /// extinct node (each has peaked at 1 or more). Otherwise a pruned genotype that is born
+    /// again reaches [`GenotypeTree::on_birth`] with `is_new` false and no genome, and the
+    /// birth panics. The core table keeps extinct genotypes, so the shadow's births can
+    /// revive one.
+    // shortcut: a tree fed with deaths needs keep_abundance = 1 and keeps every genome in memory, upgrade when shadow tree memory limits long runs
+    ///
     /// # Panics
     /// If `id` is not in the tree or its count is already 0.
     pub fn on_release(&mut self, tick: u64, id: GenotypeId) {

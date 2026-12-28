@@ -16,7 +16,9 @@ pub mod tree;
 pub use census::CensusRow;
 pub use event::SimEvent;
 pub use store::{QueryError, QueryLimits, QueryResult, StoreError, TelemetryStore};
-pub use tape::{Counts, DemographicTape, TapeError, TapeRecorder, TapeRow};
+pub use tape::{
+    Counts, DemographicTape, TapeError, TapeMismatch, TapeRecorder, TapeRow, compare, shadow_rows,
+};
 pub use tier::Tier;
 pub use tree::{ExtinctCladeSummary, GenotypeTree, Node};
 
@@ -39,6 +41,14 @@ pub struct TelemetryConfig {
     pub hot_ticks: u64,
     /// Older census rows keep one sample per window of this many ticks. At least 1.
     pub macro_ticks: u64,
+}
+
+impl TelemetryConfig {
+    /// Whether the census is sampled after the world reaches `tick`.
+    #[must_use]
+    pub fn samples_at(&self, tick: u64) -> bool {
+        self.census_interval != 0 && tick.is_multiple_of(self.census_interval)
+    }
 }
 
 impl Default for TelemetryConfig {
@@ -95,14 +105,18 @@ impl Telemetry {
 
     fn sample(&mut self, world: &World) {
         let tick = world.state().tick;
-        let c = &self.config;
-        if c.census_interval == 0 || !tick.is_multiple_of(c.census_interval) {
-            return;
+        if self.config.samples_at(tick) {
+            self.fold_census(tick, census::sample(tick, &world.state().tiles));
         }
-        self.census
-            .extend(census::sample(tick, &world.state().tiles));
-        if tick.is_multiple_of(c.macro_ticks.max(1)) {
-            self.census = census::compact(std::mem::take(&mut self.census), tick, c);
+    }
+
+    /// Adds the census rows sampled at `tick` (see [`census::sample`] and
+    /// [`TelemetryConfig::samples_at`]) and applies the retention policy at a macro
+    /// boundary. For a host that samples the world itself and folds elsewhere.
+    pub fn fold_census(&mut self, tick: u64, rows: Vec<CensusRow>) {
+        self.census.extend(rows);
+        if tick.is_multiple_of(self.config.macro_ticks.max(1)) {
+            self.census = census::compact(std::mem::take(&mut self.census), tick, &self.config);
         }
     }
 

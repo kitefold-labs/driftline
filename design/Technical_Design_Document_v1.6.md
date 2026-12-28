@@ -359,6 +359,8 @@ pub enum SimEvent {
 
 **Shadow control procedure.** For each `(tick, tile, tier)` the shadow applies the tape's exact counts to individuals chosen uniformly at random: deaths, asexual births (random parent), sexual births (random pair, ignoring `tau_speciation`), migrations (random emigrants to the recorded destinations) and promotions (random Micro genotype becomes a Meso individual, removing the recorded number of cells). The same mutation operators and rates apply. Population sizes in the shadow therefore match `Live` exactly on every tile at every tick, and the only thing removed is selection.
 
+*Settled in the implementation.* Within a row, deaths are applied first (distinct victims, chosen by a partial Fisher-Yates), then births, with parents drawn with replacement from the survivors; a parent drawn again divides what it has left. Each shadow birth has its own mutation key, built from its tile and its ordinal in the row, so a repeated parent does not repeat a mutation. Only asexual births and deaths have a handler today: a tape with a non-zero count in any other column is refused with an error naming the column, never skipped, so a shadow cannot claim an equality it did not apply. Each later mechanic adds its handler in the issue that adds the mechanic.
+
 **Statistics.** Evolutionary activity is computed for two component types: genotypes, and individual genes identified by `homology_id`. Both come from the census.
 
 ### 4.9 Test Strategy

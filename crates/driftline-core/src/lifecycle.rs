@@ -13,6 +13,7 @@ use crate::index::idx;
 use crate::mutation::{expressed_repair_genes, mutate};
 use crate::organisms::{Organism, Organisms};
 use crate::rng::Key;
+use crate::rules::Rules;
 use crate::sense::Actions;
 use crate::tick::TickContext;
 
@@ -134,29 +135,57 @@ pub fn resolve(
             .expect("an organism's genotype is in the table")
             .genome;
         let key = Key::entity(ctx.world_seed, ctx.tick, parent.id, MUTATION_SALT);
-        let child_genome = mutate(
+        births.push(pending_birth(
+            index,
+            &parent,
             genome,
             &key,
-            &rules.mutation,
+            ctx.tick,
+            rules,
             radiation_flux,
-            expressed_repair_genes(genome),
-        );
-        let half = |v: Fx| Fx::from_raw(v.to_raw() / 2);
-        births.push(PendingBirth {
-            parent: index,
-            parent_id: parent.id,
-            child: Organism {
-                id: 0,
-                birth_tick: ctx.tick,
-                energy: half(parent.energy),
-                c: half(parent.c),
-                n: half(parent.n),
-                p: half(parent.p),
-                ..parent
-            },
-            genome: (child_genome != *genome).then_some(child_genome),
-        });
+        ));
         room -= 1;
+    }
+}
+
+/// One division of `parent`, which is at `index` in its tile: the child takes half of the
+/// energy and of each store, by raw value and rounded toward zero, and its genome is
+/// `genome` mutated with `key` at `radiation_flux`. [`resolve`] and the shadow control
+/// both build their births here, so a division is the same operation in a live run and in
+/// its neutral control.
+///
+/// # Panics
+/// If `radiation_flux` is negative, or `rules` was not validated.
+pub(crate) fn pending_birth(
+    index: u32,
+    parent: &Organism,
+    genome: &Genome,
+    key: &Key,
+    tick: u64,
+    rules: &Rules,
+    radiation_flux: Fx,
+) -> PendingBirth {
+    let child_genome = mutate(
+        genome,
+        key,
+        &rules.mutation,
+        radiation_flux,
+        expressed_repair_genes(genome),
+    );
+    let half = |v: Fx| Fx::from_raw(v.to_raw() / 2);
+    PendingBirth {
+        parent: index,
+        parent_id: parent.id,
+        child: Organism {
+            id: 0,
+            birth_tick: tick,
+            energy: half(parent.energy),
+            c: half(parent.c),
+            n: half(parent.n),
+            p: half(parent.p),
+            ..*parent
+        },
+        genome: (child_genome != *genome).then_some(child_genome),
     }
 }
 

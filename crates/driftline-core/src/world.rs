@@ -234,9 +234,9 @@ const FOUNDER_GENES: u32 = 24;
 /// Bits of a founder patch cell's raw amount: each inorganic pool starts below 4 units.
 const PATCH_FILL_BITS: u32 = 18;
 /// Salt of the tile draws that fill the patch.
-const PATCH_SALT: u32 = 0;
+pub(crate) const PATCH_SALT: u32 = 0;
 /// Salt of the tile draws that place the founders.
-const FOUNDER_SALT: u32 = 1;
+pub(crate) const FOUNDER_SALT: u32 = 1;
 /// Most organisms one [`Tile`] can be built for: its controller state indexes 64 node
 /// values per organism with a `u32`.
 const MAX_TILE_CAPACITY: u32 = u32::MAX / 64;
@@ -523,6 +523,12 @@ impl World {
     pub fn set_rules(&mut self, rules: &Rules) {
         self.state.genotypes.set_tau(rules.speciation.tau());
         self.rules = rules.clone();
+    }
+
+    /// The rules and the mutable state, for the shadow control, which edits a world that
+    /// it built itself.
+    pub(crate) fn parts_mut(&mut self) -> (&Rules, &mut WorldState) {
+        (&self.rules, &mut self.state)
     }
 
     /// The world's state: what is hashed and checkpointed.

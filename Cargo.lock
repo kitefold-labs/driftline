@@ -621,6 +621,7 @@ dependencies = [
  "driftline-core",
  "driftline-durability",
  "driftline-proto",
+ "driftline-telemetry",
  "serde",
  "serde_json",
  "tempfile",

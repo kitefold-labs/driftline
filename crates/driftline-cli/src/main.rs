@@ -4,6 +4,8 @@
 
 mod durable;
 mod serve;
+mod shadow;
+mod telemetry;
 
 use std::fmt::Write;
 use std::net::SocketAddr;
@@ -21,6 +23,7 @@ usage: driftline-cli validate-rules <rules.toml>
                          [--checkpoint-every N] [--perturb tick,tile,amount]]
        driftline-cli replay <data-dir> [--to-tick N]
        driftline-cli recover <data-dir>
+       driftline-cli shadow <rules.toml> --seed N --ticks N [--tiles K] [--organisms M]
        driftline-cli bench <rules.toml> --seed N --ticks N [--baseline FILE] [--max-slowdown PCT]
        driftline-cli serve <rules.toml> --seed N [--listen ADDR]   (default 127.0.0.1:8650)";
 
@@ -94,6 +97,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
         "run",
         "bench",
         "serve",
+        "shadow",
         "replay",
         "recover",
     ]
@@ -139,11 +143,20 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
             ))
         })?;
         let rules = load_rules(path)?;
-        return serve::run(new_world(path, &rules, seed)?, listen).map_err(Failure::Failed);
+        return serve::run(
+            new_world(path, &rules, seed)?,
+            &rules,
+            (TILES, ORGANISMS),
+            listen,
+        )
+        .map_err(Failure::Failed);
     }
     let ticks = options.required("--ticks").map_err(Failure::Usage)?;
     if command == "run" {
         return run_command(path, options, seed, ticks);
+    }
+    if command == "shadow" {
+        return shadow_command(path, options, seed, ticks);
     }
 
     let baseline = options.take("--baseline").map_err(Failure::Usage)?;
@@ -164,6 +177,31 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     let rules = load_rules(path)?;
     let baseline = baseline.map(load_baseline).transpose()?;
     bench(path, &rules, seed, ticks, baseline.as_ref(), max_slowdown)
+}
+
+/// `shadow`: a seeded world and its neutral control, compared.
+fn shadow_command(
+    path: &str,
+    mut options: Options<'_>,
+    seed: u64,
+    ticks: u64,
+) -> Result<(), Failure> {
+    let tiles = options.number("--tiles").map_err(Failure::Usage)?;
+    let organisms = options.number("--organisms").map_err(Failure::Usage)?;
+    options.finish().map_err(Failure::Usage)?;
+    let tiles = tiles.map_or(Ok(TILES), u16::try_from).map_err(|_| {
+        Failure::Usage(format!("--tiles must be a whole number up to {}", u16::MAX))
+    })?;
+    let organisms = organisms
+        .map_or(Ok(ORGANISMS), u32::try_from)
+        .map_err(|_| {
+            Failure::Usage(format!(
+                "--organisms must be a whole number up to {}",
+                u32::MAX
+            ))
+        })?;
+    let rules = load_rules(path)?;
+    shadow::run(path, &rules, seed, ticks, (tiles, organisms))
 }
 
 /// `run`: a plain run to a state hash, or with `--data-dir` a durable one.

@@ -10,11 +10,13 @@
 //! making the sender wait.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use connectrpc::{ConnectError, RequestContext, Response, Router, ServiceRequest};
 use connectrpc::{Server, ServiceResult, ServiceStream, server::BoundServer};
 use driftline_core::World;
+use driftline_core::rules::Rules;
 use driftline_proto::v1::{
     CreateCheckpointRequest, CreateCheckpointResponse, EXPERIMENT_SERVICE_SERVICE_NAME,
     ExperimentService, ExperimentServiceExt, ForkSandboxRequest, ForkSandboxResponse,
@@ -23,12 +25,16 @@ use driftline_proto::v1::{
     GetStateHashResponse, OBSERVATION_SERVICE_SERVICE_NAME, ObservationService,
     ObservationServiceExt, QueryPhylogenySqlRequest, QueryPhylogenySqlResponse,
     QueuePerturbationRequest, QueuePerturbationResponse, RunHeadlessSweepRequest,
-    RunHeadlessSweepResponse, RunShadowControlRequest, RunShadowControlResponse, StepTicksRequest,
-    StepTicksResponse, StreamMacroSummaryRequest, StreamMacroSummaryResponse,
+    RunHeadlessSweepResponse, RunShadowControlRequest, RunShadowControlResponse, SqlRow,
+    StepTicksRequest, StepTicksResponse, StreamMacroSummaryRequest, StreamMacroSummaryResponse,
     StreamTileDeltasRequest, StreamTileDeltasResponse, WORLD_CONTROL_SERVICE_SERVICE_NAME,
     WorldControlService, WorldControlServiceExt,
 };
+use driftline_telemetry::{QueryError, Telemetry};
 use tokio::sync::{oneshot, watch};
+
+use crate::shadow::{CompareError, compare_runs};
+use crate::telemetry::{self, Handle, Unavailable};
 
 /// `--listen` when it is not given: loopback only, so a bare `serve` is not exposed.
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:8650";
@@ -76,10 +82,33 @@ fn tick_loop(
     }
 }
 
+/// What the telemetry-backed handlers need: the telemetry thread's handle, and the world's
+/// seed, rules and shape, from which a shadow builds a world of its own.
+pub(crate) struct Host {
+    pub(crate) handle: Handle,
+    pub(crate) rules: Rules,
+    pub(crate) seed: u64,
+    pub(crate) shape: (u16, u32),
+}
+
 /// The handlers of all three services. Methods that later work will fill in answer
 /// `unimplemented`.
 struct Handlers {
     latest: watch::Receiver<Snapshot>,
+    host: Option<Arc<Host>>,
+}
+
+fn unavailable(Unavailable(why): Unavailable) -> ConnectError {
+    ConnectError::unavailable(why)
+}
+
+impl Handlers {
+    /// The telemetry host, or `unavailable` for a server built without one.
+    fn host(&self) -> Result<&Arc<Host>, ConnectError> {
+        self.host
+            .as_ref()
+            .ok_or_else(|| ConnectError::unavailable("this server has no telemetry"))
+    }
 }
 
 // The allows below: `refining_impl_trait` because the traits return `impl Encodable<R>`, and the
@@ -119,11 +148,24 @@ impl ObservationService for Handlers {
     not_built!(stream stream_tile_deltas, StreamTileDeltasRequest, StreamTileDeltasResponse);
     not_built!(stream stream_macro_summary, StreamMacroSummaryRequest, StreamMacroSummaryResponse);
     not_built!(get_organism, GetOrganismRequest, GetOrganismResponse);
-    not_built!(
-        get_genome_by_hash,
-        GetGenomeByHashRequest,
-        GetGenomeByHashResponse
-    );
+
+    /// The genome's canonical encoding, answered by the telemetry thread from the
+    /// genotype tree. `not_found` for a hash the tree never held or has folded away.
+    async fn get_genome_by_hash(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, GetGenomeByHashRequest>,
+    ) -> ServiceResult<GetGenomeByHashResponse> {
+        let hash: [u8; 32] = <[u8; 32]>::try_from(request.hash)
+            .map_err(|_| ConnectError::invalid_argument("hash must be 32 bytes"))?;
+        let host = self.host()?;
+        let genome = host.handle.genome(hash).await.map_err(unavailable)?;
+        let genome = genome.ok_or_else(|| ConnectError::not_found("no genome has that hash"))?;
+        Response::ok(GetGenomeByHashResponse {
+            genome: genome.encode(),
+            ..Default::default()
+        })
+    }
 
     async fn get_state_hash(
         &self,
@@ -164,16 +206,109 @@ impl ExperimentService for Handlers {
         RunHeadlessSweepRequest,
         RunHeadlessSweepResponse
     );
-    not_built!(
-        run_shadow_control,
-        RunShadowControlRequest,
-        RunShadowControlResponse
-    );
-    not_built!(
-        query_phylogeny_sql,
-        QueryPhylogenySqlRequest,
-        QueryPhylogenySqlResponse
-    );
+
+    /// Replays the latest published tape on a world of its own, with selection removed, on
+    /// a worker thread, and compares the two tapes. A mismatch or a failure is an error
+    /// status; a response means the shadow matched.
+    async fn run_shadow_control(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, RunShadowControlRequest>,
+    ) -> ServiceResult<RunShadowControlResponse> {
+        let (seed, ticks) = (request.seed, request.ticks);
+        let host = Arc::clone(self.host()?);
+        if seed != host.seed {
+            return Err(ConnectError::invalid_argument(format!(
+                "this server hosts seed {}, not {seed}",
+                host.seed
+            )));
+        }
+        let snapshot = host.handle.tape().map_err(unavailable)?;
+        if ticks > snapshot.tick {
+            return Err(ConnectError::invalid_argument(format!(
+                "ticks {ticks} is past the latest published tick {}",
+                snapshot.tick
+            )));
+        }
+        let to_tick = if ticks == 0 { snapshot.tick } else { ticks };
+        let compared = tokio::task::spawn_blocking(move || {
+            let end = snapshot.rows.partition_point(|r| r.tick <= to_tick);
+            let (tiles, organisms) = host.shape;
+            let rows = &snapshot.rows[..end];
+            compare_runs(host.seed, &host.rules, tiles, organisms, rows, to_tick).map(|c| {
+                // The live hash is known only at the tick the snapshot covers.
+                let live = (to_tick == snapshot.tick).then_some(snapshot.hash);
+                (c, live, snapshot.genotypes)
+            })
+        })
+        .await
+        .map_err(|e| ConnectError::internal(format!("the shadow run stopped: {e}")))?;
+        let (comparison, live, live_genotypes) = compared.map_err(|e| match e {
+            CompareError::Shadow(driftline_core::ShadowError::Unsupported(column)) => {
+                ConnectError::failed_precondition(format!(
+                    "the tape has a non-zero {column} count, which the shadow cannot apply"
+                ))
+            }
+            e => ConnectError::internal(e.to_string()),
+        })?;
+        if let Some(mismatch) = comparison.mismatch {
+            return Err(ConnectError::failed_precondition(format!(
+                "the shadow differs from the live run: {mismatch}"
+            )));
+        }
+        Response::ok(RunShadowControlResponse {
+            matches: true,
+            tick: to_tick,
+            live_hash: live.map_or_else(Vec::new, |h| h.to_vec()),
+            shadow_hash: comparison.outcome.hash.to_vec(),
+            live_genotypes,
+            shadow_genotypes: comparison.outcome.genotypes,
+            ..Default::default()
+        })
+    }
+
+    /// One read-only `SELECT` over the sealed store, on a blocking worker: never the tick
+    /// thread or a network task. The store enforces the row, time and memory limits.
+    async fn query_phylogeny_sql(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, QueryPhylogenySqlRequest>,
+    ) -> ServiceResult<QueryPhylogenySqlResponse> {
+        let sql = request.sql.to_owned();
+        let host = self.host()?;
+        let store = host
+            .handle
+            .store()
+            .await
+            .map_err(unavailable)?
+            .map_err(|e| ConnectError::internal(format!("cannot build the store: {e}")))?;
+        let result = tokio::task::spawn_blocking(move || {
+            store
+                .lock()
+                .map_err(|_| QueryError::Db("the store is poisoned".into()))?
+                .query(&sql)
+        })
+        .await
+        .map_err(|e| ConnectError::internal(format!("the query stopped: {e}")))?;
+        let result = result.map_err(|e| match e {
+            QueryError::NotReadOnly => ConnectError::permission_denied(e.to_string()),
+            QueryError::RowLimit => ConnectError::resource_exhausted(e.to_string()),
+            QueryError::Timeout => ConnectError::deadline_exceeded(e.to_string()),
+            QueryError::Memory | QueryError::Db(_) => ConnectError::internal(e.to_string()),
+        })?;
+        Response::ok(QueryPhylogenySqlResponse {
+            columns: result.columns,
+            rows: result
+                .rows
+                .into_iter()
+                .map(|cells| SqlRow {
+                    cells,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        })
+    }
     not_built!(
         get_health_matrix,
         GetHealthMatrixRequest,
@@ -183,8 +318,8 @@ impl ExperimentService for Handlers {
 
 /// The router with the three services and `grpc.health.v1.Health`, which answers
 /// `SERVING` for the whole server (`""`) and for each service.
-fn router(latest: watch::Receiver<Snapshot>) -> Router {
-    let handlers = std::sync::Arc::new(Handlers { latest });
+fn router(latest: watch::Receiver<Snapshot>, host: Option<Arc<Host>>) -> Router {
+    let handlers = Arc::new(Handlers { latest, host });
     let (router, _health) = connectrpc_health::install_static(
         Router::new(),
         [
@@ -206,6 +341,7 @@ async fn serve_on(
     initial: Snapshot,
     interval: Duration,
     step: impl FnMut() -> Snapshot + Send + 'static,
+    host: Option<Host>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     let (latest_tx, latest_rx) = watch::channel(initial);
@@ -222,17 +358,24 @@ async fn serve_on(
     // Not a graceful shutdown: every call is a quick read, and a client that never
     // finishes its request must not keep the server from stopping.
     tokio::select! {
-        served = bound.serve(router(latest_rx)) => served.map_err(|e| format!("the server failed: {e}")),
+        served = bound.serve(router(latest_rx, host.map(Arc::new))) => served.map_err(|e| format!("the server failed: {e}")),
         () = shutdown => Ok(()),
         _ = stopped_rx => Err("the tick thread stopped".into()),
     }
 }
 
 /// Binds `listen`, prints `listening on <address>` and serves `world` until ctrl-c.
+/// `rules` and `shape` (tiles, founders per tile) are what `world` was built from, which a
+/// shadow control needs to build its own world.
 ///
 /// # Errors
 /// If the address cannot be bound, the server fails, or the tick thread stops.
-pub(crate) fn run(mut world: World, listen: SocketAddr) -> Result<(), String> {
+pub(crate) fn run(
+    mut world: World,
+    rules: &Rules,
+    shape: (u16, u32),
+    listen: SocketAddr,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -244,18 +387,37 @@ pub(crate) fn run(mut world: World, listen: SocketAddr) -> Result<(), String> {
         let addr = bound.local_addr().map_err(|e| e.to_string())?;
         println!("listening on {addr}");
         let initial = Snapshot::of(&world);
+        let seed = initial_seed(&world);
+        let settings = telemetry::Settings::default();
+        let seeded = Telemetry::new(&world, settings.config.clone());
+        let (feed, handle) = telemetry::start(seeded, (initial.tick, initial.hash), settings)
+            .map_err(|e| format!("cannot start the telemetry thread: {e}"))?;
+        let host = Host {
+            handle,
+            rules: rules.clone(),
+            seed,
+            shape,
+        };
         let step = move || {
-            world.step(1);
-            Snapshot::of(&world)
+            let hash = feed.tick(&mut world);
+            Snapshot {
+                tick: world.state().tick,
+                hash,
+            }
         };
         let interval = Duration::from_secs(1) / TICKS_PER_SECOND;
-        serve_on(bound, initial, interval, step, async {
+        serve_on(bound, initial, interval, step, Some(host), async {
             // If the signal handler cannot be installed this returns at once and the
             // server stops, which is better than a server that cannot be stopped.
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
     })
+}
+
+/// The seed the world was built from.
+fn initial_seed(world: &World) -> u64 {
+    world.state().seed
 }
 
 #[cfg(test)]
