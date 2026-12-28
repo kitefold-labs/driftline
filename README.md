@@ -342,9 +342,8 @@ and activity are `u64`, ratios are Q16.16 raw bits, and nothing here uses a floa
   extinction. A `GenotypeTree` fed with deaths must be built with `keep_abundance = 1` (see
   the shadow control above); `run_seed` does so for the Shadow's tree.
 - **MODES** (`metrics::modes`): change, novelty, complexity and ecology per sub-window from
-  the Live census, with the pooled flat rule. These definitions are a maintainer decision
-  and need a maintainer's review before merge; they are in the module docs and in design doc
-  section 6.2.
+  the Live census, with the pooled flat rule. These definitions are a maintainer decision;
+  they are in the module docs and in design doc section 6.2.
 - **Pre-registered protocol** (`metrics::protocol`, maintainers only): one-sided paired
   Wilcoxon signed-rank (exact), median difference at least 10% of the Shadow median, 20 paired
   public seeds, p < 0.01, a 100,000-tick window. Do not tune these after seeing results.
