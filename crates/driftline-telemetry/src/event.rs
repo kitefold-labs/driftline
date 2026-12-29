@@ -6,9 +6,9 @@ use driftline_core::GenotypeId;
 /// Something that happened in a run, with the tick it happened in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SimEvent {
-    /// A genotype entered the tree. A founder has no parents.
+    /// A genotype entered the tree. One the tree was seeded with has no parents.
     GenotypeCreated {
-        /// Tick of the birth; 0 for a founder.
+        /// Tick of the birth, or the world's tick when the tree was seeded with it.
         tick: u64,
         /// Tile of the birth.
         tile: u16,
@@ -30,8 +30,8 @@ pub enum SimEvent {
         /// The genotype.
         genotype: GenotypeId,
     },
-    /// A genotype started a new species: at tick 0 for each species of the seeded table,
-    /// then for each birth whose record says it founded one.
+    /// A genotype started a new species: for each species in the table when telemetry starts,
+    /// at that tick, then for each birth whose record says it founded one.
     SpeciesFounded {
         /// Tick of founding.
         tick: u64,

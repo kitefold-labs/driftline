@@ -123,7 +123,12 @@ fn fold(tree: &mut GenotypeTree, b: &Owned) {
 }
 
 fn seed_tree(world: &World) -> GenotypeTree {
-    GenotypeTree::from_table(&world.state().genotypes, TelemetryConfig::default(), |_| 0)
+    GenotypeTree::from_table(
+        &world.state().genotypes,
+        world.state().tick,
+        TelemetryConfig::default(),
+        |_| 0,
+    )
 }
 
 fn summary(tree: &GenotypeTree) -> (Vec<SimEvent>, BTreeMap<u32, (u32, u32)>) {

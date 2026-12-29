@@ -13,7 +13,7 @@ pub struct Node {
     pub hash: [u8; 32],
     /// The genome, kept for as long as the node is in the tree.
     pub genome: Genome,
-    /// First parent; `None` for a founder.
+    /// First parent; `None` for a genotype the tree was seeded with.
     pub parent_a: Option<GenotypeId>,
     /// Second parent; always `None` while reproduction is asexual.
     pub parent_b: Option<GenotypeId>,
@@ -59,10 +59,12 @@ pub struct GenotypeTree {
 }
 
 impl GenotypeTree {
-    /// A tree seeded with the founders in `table`: roots with their hash, genome and
-    /// species, and a `GenotypeCreated` event each at tick 0, then a `SpeciesFounded` event
-    /// at tick 0 for every species in the table. `tile_of` says which tile each one first
-    /// appeared on. This is the only place the tree reads the table: births carry their
+    /// A tree seeded with the living genotypes in `table`: roots with their hash, genome and
+    /// species, and a `GenotypeCreated` event each at `tick`, the world's current tick, then a
+    /// `SpeciesFounded` event at `tick` for every species in the table. Extinct genotypes are
+    /// left out; one that comes back enters the tree at that birth. Species are all kept, so
+    /// a species' founder may be a genotype the tree does not hold. `tile_of` says which tile
+    /// each root is on. This is the only place the tree reads the table: births carry their
     /// species in the record.
     ///
     /// # Panics
@@ -70,6 +72,7 @@ impl GenotypeTree {
     #[must_use]
     pub fn from_table(
         table: &GenotypeTable,
+        tick: u64,
         config: TelemetryConfig,
         tile_of: impl Fn(GenotypeId) -> u16,
     ) -> Self {
@@ -80,9 +83,16 @@ impl GenotypeTree {
             events: Vec::new(),
             config,
         };
-        for (id, g) in table.iter() {
+        for (id, g) in table.iter().filter(|(_, g)| g.live_count > 0) {
             let tile = tile_of(id);
-            tree.insert(id, &g.hash, &g.genome, [None, None], g.species.0, (0, tile));
+            tree.insert(
+                id,
+                &g.hash,
+                &g.genome,
+                [None, None],
+                g.species.0,
+                (tick, tile),
+            );
             if let Some(node) = tree.nodes.get_mut(&id) {
                 node.live_count = g.live_count;
                 node.peak_abundance = g.live_count;
@@ -93,7 +103,7 @@ impl GenotypeTree {
                 .representative(SpeciesId(species))
                 .expect("species ids are dense");
             tree.events.push(SimEvent::SpeciesFounded {
-                tick: 0,
+                tick,
                 species,
                 parent_species: None,
                 founder,
