@@ -1,5 +1,5 @@
 //! An in-memory `Backend` that answers like `driftline-cli serve`, for the tests.
-//! (Shared by the test files that `mod fake;` it, so some items go unused in each.)
+//! (Test files include it with `mod common;`, and each may leave some items unused.)
 #![allow(dead_code, unreachable_pub, missing_docs)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
