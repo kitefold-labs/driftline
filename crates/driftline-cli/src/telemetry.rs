@@ -439,4 +439,4 @@ pub(crate) fn start(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

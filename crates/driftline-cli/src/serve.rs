@@ -242,18 +242,17 @@ impl ExperimentService for Handlers {
             let (tiles, organisms) = host.shape;
             let rows = &snapshot.rows[..end];
             compare_runs(host.seed, &host.rules, tiles, organisms, rows, to_tick).map(|c| {
-                // The live hash is known only at the tick the snapshot covers.
-                let live = (to_tick == snapshot.tick).then_some(snapshot.hash);
-                (c, live, snapshot.genotypes)
+                // The live hash and genotype count are known only at the tick the snapshot covers.
+                let latest = to_tick == snapshot.tick;
+                let live = latest.then_some(snapshot.hash);
+                (c, live, if latest { snapshot.genotypes } else { 0 })
             })
         })
         .await
         .map_err(|e| ConnectError::internal(format!("the shadow run stopped: {e}")))?;
         let (comparison, live, live_genotypes) = compared.map_err(|e| match e {
-            CompareError::Shadow(driftline_core::ShadowError::Unsupported(column)) => {
-                ConnectError::failed_precondition(format!(
-                    "the tape has a non-zero {column} count, which the shadow cannot apply"
-                ))
+            CompareError::Shadow(e @ driftline_core::ShadowError::Unsupported(_)) => {
+                ConnectError::failed_precondition(e.to_string())
             }
             e => ConnectError::internal(e.to_string()),
         })?;
@@ -289,19 +288,20 @@ impl ExperimentService for Handlers {
             .map_err(unavailable)?
             .map_err(|e| ConnectError::internal(format!("cannot build the store: {e}")))?;
         let result = tokio::task::spawn_blocking(move || {
-            store
+            let store = store
                 .lock()
-                .map_err(|_| QueryError::Db("the store is poisoned".into()))?
-                .query(&sql)
+                .map_err(|_| ConnectError::internal("the store is poisoned"))?;
+            store.query(&sql).map_err(|e| match e {
+                QueryError::NotReadOnly => ConnectError::permission_denied(e.to_string()),
+                QueryError::RowLimit => ConnectError::resource_exhausted(e.to_string()),
+                QueryError::Timeout => ConnectError::deadline_exceeded(e.to_string()),
+                QueryError::Memory => ConnectError::internal(e.to_string()),
+                // DuckDB rejected the client's SQL, such as an unknown column.
+                QueryError::Db(_) => ConnectError::invalid_argument(e.to_string()),
+            })
         })
         .await
-        .map_err(|e| ConnectError::internal(format!("the query stopped: {e}")))?;
-        let result = result.map_err(|e| match e {
-            QueryError::NotReadOnly => ConnectError::permission_denied(e.to_string()),
-            QueryError::RowLimit => ConnectError::resource_exhausted(e.to_string()),
-            QueryError::Timeout => ConnectError::deadline_exceeded(e.to_string()),
-            QueryError::Memory | QueryError::Db(_) => ConnectError::internal(e.to_string()),
-        })?;
+        .map_err(|e| ConnectError::internal(format!("the query stopped: {e}")))??;
         Response::ok(QueryPhylogenySqlResponse {
             columns: result.columns,
             rows: result
@@ -403,7 +403,7 @@ pub(crate) fn run(
         let addr = bound.local_addr().map_err(|e| e.to_string())?;
         println!("listening on {addr}");
         let initial = Snapshot::of(&world);
-        let seed = initial_seed(&world);
+        let seed = world.state().seed;
         let settings = telemetry::Settings::default();
         let seeded = Telemetry::new(&world, settings.config.clone());
         let (feed, handle) = telemetry::start(seeded, (initial.tick, initial.hash), settings)
@@ -430,11 +430,6 @@ pub(crate) fn run(
         })
         .await
     })
-}
-
-/// The seed the world was built from.
-fn initial_seed(world: &World) -> u64 {
-    world.state().seed
 }
 
 #[cfg(test)]

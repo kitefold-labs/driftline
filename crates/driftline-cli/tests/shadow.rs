@@ -47,13 +47,22 @@ fn a_shadow_matches_the_live_tape_and_prints_both_hashes_and_the_genotype_counts
     assert_ne!(live, shadow_hash, "selection is the only difference");
     assert!(value("genotypes:").contains("alive"));
     assert!(value("tape:").starts_with("identical"));
+}
 
-    // The live hash is the one `run` reaches with the same shape.
+#[test]
+fn the_live_hash_at_the_default_shape_is_the_one_run_reaches() {
+    let args = [RULES, "--seed", "3", "--ticks", "12"];
+    let out = shadow(&args);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let run = Command::new(BIN)
-        .args(["run", RULES, "--seed", "3", "--ticks", "12"])
+        .arg("run")
+        .args(args)
         .output()
         .expect("run");
-    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    let stdout = text(&out.stdout);
+    let live = stdout.lines().find_map(|l| l.strip_prefix("live hash:"));
+    assert_eq!(live.map(str::trim), Some(text(&run.stdout).trim()));
 }
 
 #[test]

@@ -53,9 +53,10 @@ message RunShadowControlResponse {
   // 32-byte state hash of the shadow world at `tick`. It differs from the live hash by
   // design.
   bytes shadow_hash = 5;
-  // Genotypes ever created in the live run, extinct ones included.
+  // Genotypes ever created in the live run up to `tick`, extinct ones included; 0 if
+  // `tick` is not the latest published tick.
   uint32 live_genotypes = 6;
-  // Genotypes ever created in the shadow run.
+  // Genotypes ever created in the shadow run up to `tick`.
   uint32 shadow_genotypes = 7;
 }
 
