@@ -128,7 +128,8 @@ fn steady_state_ticks_do_not_allocate() {
         Gene::connection(HomologyId(id), Condition::Always, source, target, 200)
     };
     let mut genotypes = GenotypeTable::new();
-    genotypes.intern(Genome::new(vec![]).expect("no genes"));
+    let tau = Fx::from_raw(1 << 14);
+    genotypes.intern(Genome::new(vec![]).expect("no genes"), tau);
     genotypes.intern(
         Genome::new(vec![
             gene(1, node::NEIGHBOUR_DISTANCE, hidden),
@@ -136,6 +137,7 @@ fn steady_state_ticks_do_not_allocate() {
             gene(3, hidden, node::THRUST),
         ])
         .expect("distinct ids"),
+        tau,
     );
     let mut w = World {
         organisms: Organisms::with_capacity(CAPACITY),

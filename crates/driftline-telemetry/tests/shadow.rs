@@ -268,7 +268,7 @@ fn a_tree_fed_the_shadow_with_keep_abundance_one_never_panics_and_matches_the_ru
         keep_abundance: 1,
         ..TelemetryConfig::default()
     };
-    let mut tree = GenotypeTree::from_table(&world.state().genotypes, config, |_| 0);
+    let mut tree = GenotypeTree::from_table(&world.state().genotypes, 0, config, |_| 0);
     // Heavy turnover with births of mutated genomes: extinct genotypes can be born again.
     let rows: Vec<ShadowRow> = (1..=40)
         .flat_map(|tick| {
@@ -304,12 +304,12 @@ fn a_tree_fed_the_shadow_with_keep_abundance_one_never_panics_and_matches_the_ru
 fn a_released_genotype_born_again_revives_its_node_with_genome_and_species() {
     let g = common::genome(0);
     let mut table = GenotypeTable::new();
-    table.intern(g.clone());
+    table.intern(g.clone(), rules().speciation.tau());
     let config = TelemetryConfig {
         keep_abundance: 1,
         ..TelemetryConfig::default()
     };
-    let mut tree = GenotypeTree::from_table(&table, config, |_| 0);
+    let mut tree = GenotypeTree::from_table(&table, 0, config, |_| 0);
     let species = tree.node(GenotypeId(0)).unwrap().species;
     tree.on_release(1, GenotypeId(0));
     assert_eq!(tree.node(GenotypeId(0)).unwrap().live_count, 0);

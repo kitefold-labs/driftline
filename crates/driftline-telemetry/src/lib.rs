@@ -74,8 +74,10 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
-    /// Telemetry for `world` as it is now: its genotypes are the tree's roots, and a
-    /// census is taken if the world's tick is a sample tick.
+    /// Telemetry for `world` as it is now: its living genotypes are the tree's roots, with
+    /// the world's tick as their origin, and a census is taken if that is a sample tick.
+    /// Nothing from before that tick is known, so a world already under way has no earlier
+    /// parents, births or extinctions in its telemetry.
     #[must_use]
     pub fn new(world: &World, config: TelemetryConfig) -> Self {
         let state = world.state();
@@ -87,7 +89,12 @@ impl Telemetry {
             found.and_then(|i| u16::try_from(i).ok()).unwrap_or(0)
         };
         let mut telemetry = Self {
-            tree: GenotypeTree::from_table(&state.genotypes, config.clone(), first_tile),
+            tree: GenotypeTree::from_table(
+                &state.genotypes,
+                state.tick,
+                config.clone(),
+                first_tile,
+            ),
             census: Vec::new(),
             config,
         };
@@ -113,12 +120,16 @@ impl Telemetry {
     }
 
     /// Adds the census rows sampled at `tick` (see [`census::sample`] and
-    /// [`TelemetryConfig::samples_at`]) and applies the retention policy at a macro
-    /// boundary. For a host that samples the world itself and folds elsewhere.
+    /// [`TelemetryConfig::samples_at`]) and applies the retention policy at the first sample
+    /// in a new macro window. For a host that samples the world itself and folds elsewhere.
     pub fn fold_census(&mut self, tick: u64, rows: Vec<CensusRow>) {
         self.census.extend(rows);
-        if tick.is_multiple_of(self.config.macro_ticks.max(1)) {
-            self.census = census::compact(std::mem::take(&mut self.census), tick, &self.config);
+        let c = &self.config;
+        // Compact when this sample is in a later macro window than the previous one: samples
+        // need not land on the boundary itself.
+        let window = c.macro_ticks.max(1);
+        if tick / window != tick.saturating_sub(c.census_interval) / window {
+            self.census = census::compact(std::mem::take(&mut self.census), tick, c);
         }
     }
 
@@ -134,7 +145,7 @@ impl Telemetry {
     }
 
     /// Census rows, in (tick, tile, genotype) order, with the retention policy applied as
-    /// of the latest macro boundary.
+    /// of the first sample in the latest sampled macro window.
     #[must_use]
     pub fn census(&self) -> &[CensusRow] {
         &self.census

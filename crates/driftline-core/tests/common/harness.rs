@@ -252,7 +252,10 @@ fn fold_controller(h: &mut Fnv) {
                 }
             })
             .collect();
-        genotypes.intern(Genome::new(genes).expect("distinct ids"));
+        genotypes.intern(
+            Genome::new(genes).expect("distinct ids"),
+            Fx::from_raw(16_384),
+        );
     }
     let mut rows: Vec<Organism> = (0..SENSE_COUNT)
         .map(|i| Organism {
@@ -391,7 +394,9 @@ pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -
                     next_entity_id += 1;
                     Organism {
                         id,
-                        genotype: genotypes.intern(founders[i % 3].clone()).0,
+                        genotype: genotypes
+                            .intern(founders[i % 3].clone(), rules.speciation.tau())
+                            .0,
                         // 22 bits: a position in 0..64 units.
                         x: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
                         y: Fx::from_raw(rng.next_i32() & 0x003F_FFFF),
@@ -417,7 +422,7 @@ pub(crate) fn division_run(step_tiles: impl Fn(&mut [Tile], &TickContext<'_>)) -
             tick,
         };
         step_tiles(&mut tiles, &ctx);
-        serial_commit(&mut tiles, &mut genotypes, &mut next_entity_id);
+        serial_commit(&mut tiles, &mut genotypes, &rules, &mut next_entity_id);
     }
 
     let mut h = Fnv(0xCBF2_9CE4_8422_2325);

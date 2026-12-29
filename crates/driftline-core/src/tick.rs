@@ -171,11 +171,17 @@ pub fn tick<'a>(tile: &'a mut Tile, ctx: &TickContext<'_>) -> &'a [PendingBirth]
 /// The serial commit step: applies the births of every tile with [`crate::commit_births`], in
 /// slice order. `tiles` must be in `TileId` order, and every tile's [`tick`] must have
 /// returned. Identifier assignment then never depends on which thread stepped which tile.
+/// `rules` must be the rules of the tick's [`TickContext`].
 ///
 /// # Panics
 /// As [`crate::commit_births`] does.
-pub fn serial_commit(tiles: &mut [Tile], genotypes: &mut GenotypeTable, next_entity_id: &mut u64) {
-    serial_commit_with(tiles, genotypes, next_entity_id, &mut |_| {});
+pub fn serial_commit(
+    tiles: &mut [Tile],
+    genotypes: &mut GenotypeTable,
+    rules: &Rules,
+    next_entity_id: &mut u64,
+) {
+    serial_commit_with(tiles, genotypes, rules, next_entity_id, &mut |_| {});
 }
 
 /// [`serial_commit`] that reports every birth to `observe`, with the tile's index in
@@ -186,6 +192,7 @@ pub fn serial_commit(tiles: &mut [Tile], genotypes: &mut GenotypeTable, next_ent
 pub fn serial_commit_with(
     tiles: &mut [Tile],
     genotypes: &mut GenotypeTable,
+    rules: &Rules,
     next_entity_id: &mut u64,
     observe: &mut impl FnMut(&BirthRecord<'_>),
 ) {
@@ -194,6 +201,7 @@ pub fn serial_commit_with(
             &mut tile.organisms,
             &mut tile.births,
             genotypes,
+            rules,
             next_entity_id,
             u16::try_from(index).expect("tile index fits u16"),
             observe,
