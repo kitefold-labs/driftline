@@ -12,9 +12,17 @@ connectrpc-health = "0.10.0"
 driftline-core = { path = "../driftline-core" }
 driftline-durability = { path = "../driftline-durability" }
 driftline-proto = { path = "../driftline-proto" }
+driftline-telemetry = { path = "../driftline-telemetry" }
+http = "1.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+
+[features]
+# Hidden `--ticks N` and `--seeds N` flags on `bench-health` and `serve`, which run a tiny
+# benchmark. For tests and scripted clients only: a result made with them is marked
+# non-protocol and is never scored. Never enable it in a release build.
+test-protocol = ["driftline-telemetry/test-protocol"]
 
 [dev-dependencies]
 tempfile = "3.27.0"

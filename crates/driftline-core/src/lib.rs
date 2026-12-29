@@ -26,6 +26,7 @@ pub mod replay;
 pub mod rng;
 pub mod rules;
 pub mod sense;
+pub mod shadow;
 pub mod table;
 pub mod tick;
 pub mod wide;
@@ -53,6 +54,10 @@ pub use observe::{AppliedPerturbation, EpochStart, EventDigest, Observer};
 pub use organisms::{Organism, Organisms};
 pub use perturbation::{Perturbation, PerturbationError, PerturbationKind};
 pub use sense::{Actions, sense_and_decide};
+pub use shadow::{
+    DeathRecord, SHADOW_SALT, ShadowControl, ShadowError, ShadowOutcome, ShadowRow, ShadowSink,
+    ShadowTier,
+};
 pub use table::Table;
 pub use tick::{TickContext, Tile, serial_commit, serial_commit_with, tick};
 pub use wide::Wide;

@@ -1,0 +1,30 @@
+# Rules of the scripted-client test (ci/mcp-e2e.sh): the benchmark rules with room for 6,000
+# organisms per tile. `serve` starts with 5,000 founders, so the tile is not full and births
+# happen, which gives the tape, the genotype tree and the shadow run something to work on.
+
+[limits]
+max_energy = 1024
+max_store = 512
+max_organisms_per_tile = 6000
+
+[chemistry]
+diffusion_rate = 8192
+decomposition_rate = 3277
+e_c = 4
+
+[division]
+min_energy = 8
+min_store = 2
+
+[mutation]
+point_ppm = 2000
+weight_ppm = 5000
+duplication_ppm = 500
+deletion_ppm = 500
+connection_ppm = 1000
+condition_ppm = 200
+max_ppm = 500000
+
+[speciation]
+tau_speciation = 16384
+unshared_take_ppm = 500000
