@@ -65,8 +65,12 @@ pub fn run_seed(
     let mut world = new_world()?;
     let founders = census::sample(0, &world.state().tiles);
     let mut live_census = CensusBuilder::new(params.census_interval(), &founders)?;
-    let mut live_tree =
-        GenotypeTree::from_table(&world.state().genotypes, TelemetryConfig::default(), |_| 0);
+    let mut live_tree = GenotypeTree::from_table(
+        &world.state().genotypes,
+        0,
+        TelemetryConfig::default(),
+        |_| 0,
+    );
     let mut recorder = TapeRecorder::new();
     world.step_observed(ticks, &mut |tick, record| {
         live_census.birth(tick, record.tile, record.child);
@@ -80,7 +84,7 @@ pub fn run_seed(
     let fresh = new_world()?;
     let mut observer = ShadowObserver {
         census: CensusBuilder::new(params.census_interval(), &founders)?,
-        tree: GenotypeTree::from_table(&fresh.state().genotypes, shadow_tree_config(), |_| 0),
+        tree: GenotypeTree::from_table(&fresh.state().genotypes, 0, shadow_tree_config(), |_| 0),
     };
     ShadowControl::run(seed, rules, tiles, organisms, &rows, ticks, &mut observer)
         .map_err(MetricsError::Shadow)?;

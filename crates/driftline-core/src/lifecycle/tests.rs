@@ -62,13 +62,14 @@ impl World {
             Genome::new(vec![]).unwrap(),
             Genome::new(vec![sitter]).unwrap(),
         ];
+        let tau = rules.speciation.tau();
         let mut genotypes = GenotypeTable::new();
         for genome in &genomes {
-            let id = genotypes.intern(genome.clone());
+            let id = genotypes.intern(genome.clone(), tau);
             genotypes.release(id);
         }
         for row in rows {
-            genotypes.intern(genomes[idx(row.genotype)].clone());
+            genotypes.intern(genomes[idx(row.genotype)].clone(), tau);
         }
         let mut tile = Tile::with_capacity(capacity);
         tile.organisms.commit(&[], rows);
@@ -109,6 +110,7 @@ impl World {
             &mut self.tile.organisms,
             &mut self.tile.births,
             &mut self.genotypes,
+            &self.rules,
             &mut self.next_entity_id,
         );
     }
@@ -378,7 +380,7 @@ fn a_changed_genome_is_interned_and_live_counts_stay_exact() {
 #[test]
 fn retain_adds_a_live_organism_without_a_new_entry() {
     let mut table = GenotypeTable::new();
-    let id = table.intern(Genome::new(vec![]).unwrap());
+    let id = table.intern(Genome::new(vec![]).unwrap(), Fx::from_raw(1 << 14));
     table.retain(id);
     assert_eq!((table.len(), table.count(id)), (1, 2));
 }
@@ -408,6 +410,7 @@ fn a_genotype_that_died_out_is_reported_again_when_it_comes_back() {
         &mut w.tile.organisms,
         &mut w.tile.births,
         &mut w.genotypes,
+        &w.rules,
         &mut w.next_entity_id,
         0,
         &mut |r| reported.push((r.child.0, r.born.map(|b| *b.hash))),

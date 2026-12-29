@@ -340,6 +340,7 @@ fn apply(
             &mut tile.organisms,
             &mut births,
             &mut state.genotypes,
+            rules,
             &mut state.next_entity_id,
             tile_id,
             &mut |record| sink.birth(tick, record),

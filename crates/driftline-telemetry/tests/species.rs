@@ -16,6 +16,7 @@ fn founded(events: &[SimEvent]) -> Vec<(u64, u32, GenotypeId)> {
                 tick,
                 species,
                 founder,
+                ..
             } => Some((*tick, *species, *founder)),
             _ => None,
         })
@@ -70,8 +71,18 @@ fn species_in_the_tree_and_events_match_the_core_table() {
             usize::try_from(table.species_count()).unwrap(),
             "tau {tau}"
         );
-        // GenotypeCreated carries the same species as the table.
+        // Both events carry the species of the table; a founding names its parent's too.
         for e in events {
+            if let SimEvent::SpeciesFounded {
+                parent_species,
+                founder,
+                ..
+            } = e
+            {
+                let parent = telemetry.tree().node(*founder).unwrap().parent_a;
+                let want = parent.map(|p| table.get(p).unwrap().species.0);
+                assert_eq!(*parent_species, want, "{founder:?}");
+            }
             if let SimEvent::GenotypeCreated {
                 genotype, species, ..
             } = e
@@ -112,7 +123,12 @@ fn fold(tree: &mut GenotypeTree, b: &Owned) {
 }
 
 fn seed_tree(world: &World) -> GenotypeTree {
-    GenotypeTree::from_table(&world.state().genotypes, TelemetryConfig::default(), |_| 0)
+    GenotypeTree::from_table(
+        &world.state().genotypes,
+        world.state().tick,
+        TelemetryConfig::default(),
+        |_| 0,
+    )
 }
 
 fn summary(tree: &GenotypeTree) -> (Vec<SimEvent>, BTreeMap<u32, (u32, u32)>) {

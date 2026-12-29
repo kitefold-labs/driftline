@@ -29,6 +29,7 @@ impl World {
     /// `tiles` tiles of `capacity`, each seeded with `founders` organisms that have no
     /// genes, so they ask to divide every tick, and a nutrient gradient to sense.
     fn new(tiles: u32, capacity: u32, founders: u32, rules: Rules) -> Self {
+        let tau = rules.speciation.tau();
         let mut genotypes = GenotypeTable::new();
         let mut next_entity_id = 0;
         let tiles = (0..tiles)
@@ -46,7 +47,7 @@ impl World {
                         next_entity_id += 1;
                         Organism {
                             id,
-                            genotype: genotypes.intern(Genome::new(vec![]).unwrap()).0,
+                            genotype: genotypes.intern(Genome::new(vec![]).unwrap(), tau).0,
                             x: Fx::from_int(i32::try_from(2 * i + t).unwrap()),
                             y: Fx::from_int(5),
                             energy: Fx::from_int(1_000),
@@ -83,6 +84,7 @@ impl World {
         serial_commit(
             &mut self.tiles,
             &mut self.genotypes,
+            &self.rules,
             &mut self.next_entity_id,
         );
     }
