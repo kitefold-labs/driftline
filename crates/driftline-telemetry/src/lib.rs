@@ -8,12 +8,14 @@
 pub mod census;
 pub mod event;
 pub mod store;
+pub mod tape;
 pub mod tier;
 pub mod tree;
 
 pub use census::CensusRow;
 pub use event::SimEvent;
 pub use store::{QueryError, QueryLimits, QueryResult, StoreError, TelemetryStore};
+pub use tape::{Counts, DemographicTape, TapeError, TapeRecorder, TapeRow};
 pub use tier::Tier;
 pub use tree::{ExtinctCladeSummary, GenotypeTree, Node};
 
