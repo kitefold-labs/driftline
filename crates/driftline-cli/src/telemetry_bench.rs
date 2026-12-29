@@ -13,9 +13,9 @@ use super::{Failure, hex};
 
 /// The reproduction regime. Only asexual births exist in the kernel, so it is the only one.
 const REGIME: &str = "asexual";
-/// Ticks between census samples: the Meso census cadence, set here because the defaults of
-/// `TelemetryConfig` are placeholders.
-const CENSUS_INTERVAL: u64 = 100;
+/// Ticks between census samples: the protocol's Meso census cadence, set here because the
+/// defaults of `TelemetryConfig` are placeholders.
+const CENSUS_INTERVAL: u64 = driftline_telemetry::metrics::protocol::CENSUS_INTERVAL;
 
 /// Compressed Parquet bytes of each exported file.
 #[derive(Serialize)]
