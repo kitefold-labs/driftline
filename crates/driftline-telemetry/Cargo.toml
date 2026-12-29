@@ -12,5 +12,14 @@ driftline-core = { path = "../driftline-core" }
 # json_serialize_sql, which the store uses to parse a query before running it.
 duckdb = { version = "1.20001.0", features = ["bundled", "json"] }
 
+[features]
+# Lets code build `RunParams` other than the pre-registered protocol (tiny benchmark runs
+# for tests). Never enable it in a release build: a result made with it is not scored.
+test-protocol = []
+
+[dev-dependencies]
+driftline-durability = { path = "../driftline-durability" }
+tempfile = "3.27.0"
+
 [lints]
 workspace = true

@@ -5,8 +5,9 @@
 //! a tile's organisms and patch are exactly as they were before the tick: the phases read
 //! that state and write only the tile's buffers.
 //!
-//! Only sensing and division exist so far. Movement, ingestion, diffusion, death and
-//! perturbations are not part of the tick yet.
+//! Only sensing and division exist so far. Movement, ingestion, diffusion and death are not
+//! part of the tick yet. Perturbations are applied by `World::step_with` before the tiles
+//! are ticked, which is phase 1 of the tick.
 
 use crate::Fx;
 use crate::canon::{CanonError, Reader, Writer};
@@ -131,13 +132,11 @@ impl Tile {
     }
 }
 
-/// Phase 1, perturb and geodynamics. Nothing is scheduled yet, so it does nothing.
-fn perturb(_tile: &mut Tile) {}
-
 /// Runs the phases of one tick on one tile and returns its pending births, which stay in
 /// `tile.births` for [`serial_commit`].
 ///
-/// 1. **Perturb:** nothing yet.
+/// 1. **Perturb:** done before this by `World::step_with`, which applies the
+///    perturbations due in the tick.
 /// 2. **Sense and decide:** rebuilds the grid, then [`sense_and_decide`], which gets the
 ///    organisms and the patch by shared reference and writes `tile.actions`.
 /// 3. **Resolve:** [`resolve`], which gets only `tile.actions`, the organisms by shared
@@ -149,7 +148,6 @@ fn perturb(_tile: &mut Tile) {}
 /// # Panics
 /// As [`sense_and_decide`] and [`resolve`] do.
 pub fn tick<'a>(tile: &'a mut Tile, ctx: &TickContext<'_>) -> &'a [PendingBirth] {
-    perturb(tile);
     let organisms = &tile.organisms;
     tile.grid.rebuild(organisms);
     sense_and_decide(

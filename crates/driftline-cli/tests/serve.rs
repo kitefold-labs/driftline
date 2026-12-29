@@ -28,7 +28,7 @@ fn bad_arguments_exit_2_with_usage() {
         vec!["serve"],
         vec!["serve", RULES],
         vec!["serve", RULES, "--seed", "1", "--listen", "not-an-address"],
-        vec!["serve", RULES, "--seed", "1", "--ticks", "5"],
+        vec!["serve", RULES, "--seed", "1", "--bogus", "5"],
     ] {
         let out = Command::new(BIN).args(&args).output().expect("run");
         assert_eq!(out.status.code(), Some(2), "{args:?}");

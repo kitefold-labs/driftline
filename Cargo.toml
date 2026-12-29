@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/driftline-core", "crates/driftline-cli", "crates/driftline-proto", "crates/driftline-telemetry"]
+members = ["crates/driftline-core", "crates/driftline-cli", "crates/driftline-durability", "crates/driftline-proto", "crates/driftline-telemetry", "crates/driftline-mcp"]
 
 [workspace.package]
 version = "0.1.0"

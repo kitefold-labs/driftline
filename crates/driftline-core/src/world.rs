@@ -28,7 +28,9 @@ use crate::genotypes::GenotypeTable;
 use crate::index::idx;
 use crate::lifecycle::BirthRecord;
 use crate::micro::{Element, Pool, SIDE};
+use crate::observe::{AppliedPerturbation, Observer};
 use crate::organisms::Organism;
+use crate::perturbation::{Perturbation, PerturbationError};
 use crate::rng::{DefaultGen, Draws, Key};
 use crate::rules::Rules;
 use crate::tick::{TickContext, Tile, serial_commit_with, tick};
@@ -60,6 +62,17 @@ impl WorldState {
     /// # Panics
     /// If a tile has pending births, or there are more than `u32::MAX` tiles.
     pub fn encode(&self, out: &mut Vec<u8>) {
+        self.encode_global(out);
+        Writer::new(out).u32(u32::try_from(self.tiles.len()).expect("tile count fits u32"));
+        for tile in &self.tiles {
+            tile.encode(out);
+        }
+    }
+
+    /// Appends the part of the encoding that is not in any tile: the magic, the schema
+    /// version, the counters and the genotype table. The hash chain covers it apart from
+    /// the tiles, because a species threshold changes only this part.
+    pub(crate) fn encode_global(&self, out: &mut Vec<u8>) {
         let mut w = Writer::new(out);
         w.u32(MAGIC);
         w.u32(SCHEMA_VERSION);
@@ -67,10 +80,6 @@ impl WorldState {
         w.u64(self.seed);
         w.u64(self.next_entity_id);
         self.genotypes.encode(out);
-        Writer::new(out).u32(u32::try_from(self.tiles.len()).expect("tile count fits u32"));
-        for tile in &self.tiles {
-            tile.encode(out);
-        }
     }
 
     /// Reads the canonical encoding. Never panics on bad input.
@@ -152,7 +161,8 @@ impl WorldState {
     /// # Panics
     /// As [`WorldState::encode`] does.
     // shortcut: encodes the whole world into one buffer to hash it, feed a blake3::Hasher
-    // tile by tile when the per-tile hash chain arrives or worlds get too large to copy.
+    // tile by tile when worlds get too large to copy. `tile_hash` exists per tile, but this
+    // hash still encodes the whole state and is not their chained root.
     #[must_use]
     pub fn state_hash(&self) -> [u8; 32] {
         let mut bytes = Vec::new();
@@ -224,9 +234,9 @@ const FOUNDER_GENES: u32 = 24;
 /// Bits of a founder patch cell's raw amount: each inorganic pool starts below 4 units.
 const PATCH_FILL_BITS: u32 = 18;
 /// Salt of the tile draws that fill the patch.
-const PATCH_SALT: u32 = 0;
+pub(crate) const PATCH_SALT: u32 = 0;
 /// Salt of the tile draws that place the founders.
-const FOUNDER_SALT: u32 = 1;
+pub(crate) const FOUNDER_SALT: u32 = 1;
 /// Most organisms one [`Tile`] can be built for: its controller state indexes 64 node
 /// values per organism with a `u32`.
 const MAX_TILE_CAPACITY: u32 = u32::MAX / 64;
@@ -416,11 +426,63 @@ impl World {
     /// # Panics
     /// As [`World::step`] does.
     pub fn step_observed(&mut self, ticks: u64, observe: &mut impl FnMut(u64, &BirthRecord<'_>)) {
+        struct Births<'a, F>(&'a mut F);
+        impl<F: FnMut(u64, &BirthRecord<'_>)> Observer for Births<'_, F> {
+            fn birth(&mut self, tick: u64, record: &BirthRecord<'_>) {
+                (self.0)(tick, record);
+            }
+        }
+        self.step_with(ticks, &[], &mut Births(observe))
+            .expect("no perturbations were given");
+    }
+
+    /// [`World::step_observed`] with perturbations. `due` is sorted by
+    /// `(apply_tick, tile, seq)`; each is applied in phase 1 of its `apply_tick`, before
+    /// that tick's sensing, and reported to `observer`, as are the births. Entries with an
+    /// `apply_tick` after the last tick run are left for a later call. With an empty `due`
+    /// this is [`World::step_observed`].
+    ///
+    /// # Errors
+    /// [`PerturbationError`] if an entry is out of order or already past, names a tile or
+    /// cell that does not exist, or would overflow its pool. The world is then partway
+    /// through a tick and must be discarded: rebuild it from a checkpoint.
+    ///
+    /// # Panics
+    /// As [`World::step`] does.
+    pub fn step_with(
+        &mut self,
+        ticks: u64,
+        due: &[Perturbation],
+        observer: &mut impl Observer,
+    ) -> Result<(), PerturbationError> {
         // shortcut: tiles are stepped one after another on the calling thread, step them
         // in parallel when a world has more than one tile to run.
         let state = &mut self.state;
+        let mut due = due;
+        let mut last = None;
         for _ in 0..ticks {
             state.tick += 1;
+            while let Some((p, rest)) = due.split_first() {
+                if p.apply_tick > state.tick {
+                    break;
+                }
+                if p.apply_tick < state.tick || last.is_some_and(|key| key >= p.key()) {
+                    return Err(PerturbationError::Unordered { seq: p.seq });
+                }
+                last = Some(p.key());
+                let tile = state
+                    .tiles
+                    .get_mut(idx(u32::from(p.tile)))
+                    .ok_or(PerturbationError::TileOutOfRange { tile: p.tile })?;
+                p.apply(tile)?;
+                let applied = AppliedPerturbation {
+                    tick: state.tick,
+                    kind: p.kind,
+                    tile: p.tile,
+                };
+                observer.perturbation(applied, p);
+                due = rest;
+            }
             let ctx = TickContext {
                 genotypes: &state.genotypes,
                 rules: &self.rules,
@@ -436,9 +498,36 @@ impl World {
                 &mut state.genotypes,
                 &self.rules,
                 &mut state.next_entity_id,
-                &mut |record| observe(tick, record),
+                &mut |record| observer.birth(tick, record),
             );
         }
+        Ok(())
+    }
+
+    /// A world that continues `state` under `rules`, for a state decoded from a
+    /// checkpoint. The species threshold is rules, not state: every birth reads it from
+    /// `rules`, so a world restored under the same rules founds the same species as the one
+    /// that was saved.
+    #[must_use]
+    pub fn from_state(state: WorldState, rules: &Rules) -> Self {
+        Self {
+            rules: rules.clone(),
+            state,
+        }
+    }
+
+    /// Replaces the rules, for the start of a new epoch at a Macro Tick boundary. The
+    /// species threshold is read from them at each birth, so it applies only to genotypes
+    /// new from now on; existing species and representatives are not reassigned, which would rewrite
+    /// hashed state.
+    pub fn set_rules(&mut self, rules: &Rules) {
+        self.rules = rules.clone();
+    }
+
+    /// The rules and the mutable state, for the shadow control, which edits a world that
+    /// it built itself.
+    pub(crate) fn parts_mut(&mut self) -> (&Rules, &mut WorldState) {
+        (&self.rules, &mut self.state)
     }
 
     /// The world's state: what is hashed and checkpointed.

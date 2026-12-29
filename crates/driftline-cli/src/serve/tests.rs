@@ -12,15 +12,25 @@ use connectrpc_health::wire::{HealthCheckRequest, ServingStatus};
 use driftline_core::World;
 use driftline_core::rules::Rules;
 use driftline_proto::v1::{
-    ExperimentServiceClient, GetHealthMatrixRequest, GetStateHashRequest, ObservationServiceClient,
-    QueuePerturbationRequest, StreamTileDeltasRequest, WorldControlServiceClient,
+    ExperimentServiceClient, GetGenomeByHashRequest, GetHealthMatrixRequest, GetStateHashRequest,
+    ObservationServiceClient, QueryPhylogenySqlRequest, QueuePerturbationRequest,
+    RunShadowControlRequest, StreamTileDeltasRequest, WorldControlServiceClient,
 };
+use driftline_proto::v1::{HealthProvenance, HealthVerdict};
+use driftline_telemetry::metrics::{HealthMatrix, Provenance, RunParams, Verdict};
+use driftline_telemetry::{Counts, QueryLimits, TapeRow, Tier};
+
+use crate::telemetry::{Batch, Feed, Settings};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
 
 const RULES: &str = include_str!("../../bench/rules.toml");
+
+fn rules() -> Rules {
+    RULES.parse().expect("the benchmark rules parse")
+}
 
 /// A small world: the rules allow far more organisms than it holds.
 fn world(seed: u64) -> World {
@@ -41,10 +51,19 @@ impl Server {
         initial: Snapshot,
         step: impl FnMut() -> Snapshot + Send + 'static,
     ) -> Self {
+        Self::start_hosted(interval, initial, step, None).await
+    }
+
+    async fn start_hosted(
+        interval: Duration,
+        initial: Snapshot,
+        step: impl FnMut() -> Snapshot + Send + 'static,
+        host: Option<Host>,
+    ) -> Self {
         let bound = connectrpc::Server::bind("127.0.0.1:0").await.expect("bind");
         let addr = bound.local_addr().expect("address");
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
-        let done = tokio::spawn(serve_on(bound, initial, interval, step, async {
+        let done = tokio::spawn(serve_on(bound, initial, interval, step, host, async {
             let _ = stop_rx.await;
         }));
         Self {
@@ -184,8 +203,6 @@ async fn methods_that_are_not_built_yet_answer_unimplemented() {
         ObservationServiceClient::new(HttpClient::plaintext(), server.config(Protocol::Connect));
     let control =
         WorldControlServiceClient::new(Server::http(Protocol::Grpc), server.config(Protocol::Grpc));
-    let experiment =
-        ExperimentServiceClient::new(HttpClient::plaintext(), server.config(Protocol::GrpcWeb));
 
     let err = control
         .queue_perturbation(QueuePerturbationRequest::default())
@@ -201,11 +218,6 @@ async fn methods_that_are_not_built_yet_answer_unimplemented() {
         .await
         .map(|_| ())
         .expect_err("stream_tile_deltas");
-    assert_eq!(err.code, ErrorCode::Unimplemented);
-    let err = experiment
-        .get_health_matrix(GetHealthMatrixRequest::default())
-        .await
-        .expect_err("get_health_matrix");
     assert_eq!(err.code, ErrorCode::Unimplemented);
     server.stop().await.expect("a clean stop");
 }
@@ -347,12 +359,657 @@ async fn a_tick_thread_that_panics_stops_the_server_with_an_error() {
 async fn run_reports_an_address_that_is_already_taken() {
     let taken = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = taken.local_addr().expect("address");
-    let err = tokio::task::spawn_blocking(move || run(world(1), addr))
-        .await
-        .expect("join")
-        .expect_err("the port is in use");
+    let err = tokio::task::spawn_blocking(move || {
+        run(world(1), &rules(), (1, 50), addr, RunParams::protocol())
+    })
+    .await
+    .expect("join")
+    .expect_err("the port is in use");
     assert!(
         err.starts_with(&format!("cannot listen on {addr}")),
         "{err}"
     );
+}
+
+/// Rules that divide and mutate, and the shape of the worlds built from them below.
+const BUSY_RULES: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 400\n\
+     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
+     [division]\nmin_energy = 8\nmin_store = 2\n\
+     [mutation]\npoint_ppm = 150000\nweight_ppm = 200000\nduplication_ppm = 100000\n\
+     deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n\
+     [speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
+const SHAPE: (u16, u32) = (3, 60);
+const HOSTED_SEED: u64 = 7;
+
+fn busy_world(seed: u64) -> World {
+    let rules: Rules = BUSY_RULES.parse().expect("valid rules");
+    World::new(seed, &rules, SHAPE.0, SHAPE.1).expect("founders fit")
+}
+
+fn hosted_settings() -> Settings {
+    Settings {
+        publish_interval: 1,
+        store_interval_ticks: 0,
+        ..Settings::default()
+    }
+}
+
+impl Server {
+    /// A server with telemetry whose world really ticks every 5 ms.
+    async fn ticking(settings: Settings) -> Self {
+        let mut world = busy_world(HOSTED_SEED);
+        let initial = Snapshot::of(&world);
+        let (feed, host) = hosted(&world, settings);
+        Self::start_hosted(
+            Duration::from_millis(5),
+            initial,
+            move || {
+                let hash = feed.tick(&mut world);
+                Snapshot {
+                    tick: world.state().tick,
+                    hash,
+                }
+            },
+            Some(host),
+        )
+        .await
+    }
+
+    /// A server with telemetry whose ticks only count, and the feed to hand it tapes.
+    async fn fed(settings: Settings) -> (Self, Feed, Arc<AtomicU64>) {
+        let world = busy_world(HOSTED_SEED);
+        let (feed, host) = hosted(&world, settings);
+        let ticks = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&ticks);
+        let initial = Snapshot::of(&world);
+        let server = Self::start_hosted(
+            Duration::from_millis(5),
+            initial,
+            move || {
+                let tick = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                Snapshot {
+                    tick,
+                    hash: [0; 32],
+                }
+            },
+            Some(host),
+        )
+        .await;
+        (server, feed, ticks)
+    }
+}
+
+fn hosted(world: &World, settings: Settings) -> (Feed, Host) {
+    let seeded = Telemetry::new(world, settings.config.clone());
+    let initial = Snapshot::of(world);
+    let (feed, handle) =
+        telemetry::start(seeded, (initial.tick, initial.hash), settings).expect("thread");
+    let host = Host {
+        handle,
+        rules: BUSY_RULES.parse().expect("valid rules"),
+        seed: HOSTED_SEED,
+        shape: SHAPE,
+        health: health::HealthJob::new(
+            BUSY_RULES.parse().expect("valid rules"),
+            SHAPE,
+            RunParams::protocol(),
+        ),
+    };
+    (feed, host)
+}
+
+fn experiment(server: &Server) -> ExperimentServiceClient<HttpClient> {
+    ExperimentServiceClient::new(HttpClient::plaintext(), server.config(Protocol::Connect))
+}
+
+fn row(tick: u64, tile: u16, counts: Counts) -> TapeRow {
+    TapeRow {
+        tick,
+        tile,
+        tier: Tier::Micro,
+        counts,
+    }
+}
+
+fn counts(births: u32, deaths: u32) -> Counts {
+    Counts {
+        asexual_births: births,
+        deaths,
+        ..Counts::default()
+    }
+}
+
+/// Hands the telemetry thread one tick's rows and waits until it has published them.
+async fn publish_rows(feed: &Feed, server: &Server, tick: u64, rows: Vec<TapeRow>) {
+    feed.send(Batch::for_test(tick, rows));
+    let client = experiment(server);
+    for _ in 0..4_000 {
+        let request = RunShadowControlRequest {
+            seed: HOSTED_SEED,
+            ..Default::default()
+        };
+        match client.run_shadow_control(request).await {
+            Ok(response) if response.view().tick >= tick => return,
+            Err(e) if e.code != ErrorCode::Unavailable => return,
+            _ => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    }
+    panic!("the rows of tick {tick} were never published");
+}
+
+#[tokio::test]
+async fn a_shadow_of_the_served_run_matches_and_has_a_hash_of_its_own() {
+    let server = Server::ticking(hosted_settings()).await;
+    let client = experiment(&server);
+    let request = || RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ..Default::default()
+    };
+    // Wait for a tape with births.
+    let mut tick = 0;
+    for _ in 0..4_000 {
+        let response = client.run_shadow_control(request()).await.expect("matches");
+        tick = response.view().tick;
+        if tick >= 6 {
+            let view = response.view();
+            assert!(view.matches);
+            assert_eq!(view.first_mismatch, "");
+            assert_eq!((view.live_hash.len(), view.shadow_hash.len()), (32, 32));
+            assert_ne!(view.live_hash, view.shadow_hash);
+            assert!(view.live_genotypes >= 4 && view.shadow_genotypes >= 4);
+            // The live hash is the one a headless run reaches at that tick.
+            let mut reference = busy_world(HOSTED_SEED);
+            reference.step(tick);
+            assert_eq!(view.live_hash, reference.hash().as_slice());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(tick >= 6, "the world never reached tick 6");
+    // An earlier tick covers a prefix of the tape and has no live hash to report.
+    let earlier = RunShadowControlRequest {
+        ticks: 3,
+        ..request()
+    };
+    let response = client.run_shadow_control(earlier).await.expect("matches");
+    assert_eq!(response.view().tick, 3);
+    assert_eq!(response.view().live_hash.len(), 0);
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_shadow_call_with_the_wrong_seed_or_a_future_tick_is_refused() {
+    let (server, _feed, _) = Server::fed(hosted_settings()).await;
+    let client = experiment(&server);
+    let wrong_seed = RunShadowControlRequest {
+        seed: HOSTED_SEED + 1,
+        ..Default::default()
+    };
+    let err = client.run_shadow_control(wrong_seed).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    let future = RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ticks: 1_000,
+        ..Default::default()
+    };
+    let err = client.run_shadow_control(future).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_tape_column_the_shadow_cannot_apply_is_an_error_status() {
+    let (server, feed, _) = Server::fed(hosted_settings()).await;
+    let unsupported = Counts {
+        migrations_in: 1,
+        ..Counts::default()
+    };
+    publish_rows(&feed, &server, 1, vec![row(1, 0, unsupported)]).await;
+    let request = RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ..Default::default()
+    };
+    let err = experiment(&server)
+        .run_shadow_control(request)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert!(
+        err.message
+            .as_deref()
+            .unwrap_or("")
+            .contains("migrations_in")
+    );
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_tape_the_world_cannot_take_is_an_error_status_not_a_hang() {
+    let (server, feed, _) = Server::fed(hosted_settings()).await;
+    // More deaths than the tile has organisms.
+    publish_rows(&feed, &server, 1, vec![row(1, 0, counts(0, 10_000))]).await;
+    let request = RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ..Default::default()
+    };
+    let err = experiment(&server)
+        .run_shadow_control(request)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Internal);
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn lost_telemetry_is_unavailable_for_every_telemetry_method() {
+    let (server, feed, _) = Server::fed(hosted_settings()).await;
+    feed.mark_lost();
+    let client = experiment(&server);
+    let observation =
+        ObservationServiceClient::new(HttpClient::plaintext(), server.config(Protocol::Connect));
+    let shadow = RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ..Default::default()
+    };
+    let err = client.run_shadow_control(shadow).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    let sql = QueryPhylogenySqlRequest {
+        sql: "SELECT 1".into(),
+        ..Default::default()
+    };
+    let err = client.query_phylogeny_sql(sql).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    let genome = GetGenomeByHashRequest {
+        hash: vec![0; 32],
+        ..Default::default()
+    };
+    let err = observation.get_genome_by_hash(genome).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_server_without_telemetry_answers_unavailable() {
+    let (server, _) = Server::counting(Duration::from_millis(5)).await;
+    let sql = QueryPhylogenySqlRequest::default();
+    let err = experiment(&server)
+        .query_phylogeny_sql(sql)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    let err = experiment(&server)
+        .get_health_matrix(GetHealthMatrixRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unavailable);
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_shadow_runs_off_the_tick_thread() {
+    let (server, feed, ticks) = Server::fed(hosted_settings()).await;
+    // A long hand-built tape: 3,000 ticks of 30 births and 30 deaths on one tile.
+    let busy: Vec<TapeRow> = (1..=3_000).map(|t| row(t, 0, counts(30, 30))).collect();
+    feed.send(Batch::for_test(3_000, busy));
+    let client = experiment(&server);
+    let request = || RunShadowControlRequest {
+        seed: HOSTED_SEED,
+        ..Default::default()
+    };
+    for _ in 0..4_000 {
+        if client
+            .run_shadow_control(request())
+            .await
+            .is_ok_and(|r| r.view().tick == 3_000)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Ticks run while the shadow works: count them across a call.
+    let before = ticks.load(Ordering::SeqCst);
+    let started = Instant::now();
+    let response = client.run_shadow_control(request()).await.expect("matches");
+    let took = started.elapsed();
+    assert_eq!(response.view().tick, 3_000);
+    let during = ticks.load(Ordering::SeqCst) - before;
+    // At 5 ms a tick, a call of `took` should see about took/5ms ticks; a stalled tick
+    // thread would see none.
+    let expected = u64::try_from(took.as_millis() / 5).expect("small");
+    assert!(
+        during * 3 >= expected,
+        "{during} ticks in a {took:?} shadow call, expected about {expected}"
+    );
+    server.stop().await.expect("a clean stop");
+}
+
+/// Waits until the served world has passed `tick`, and returns the sql client's answer.
+async fn sql(
+    client: &ExperimentServiceClient<HttpClient>,
+    text: &str,
+) -> Result<Vec<Vec<String>>, ConnectError> {
+    let request = QueryPhylogenySqlRequest {
+        sql: text.into(),
+        ..Default::default()
+    };
+    let response = client.query_phylogeny_sql(request).await?;
+    let view = response.view();
+    Ok(view
+        .rows
+        .iter()
+        .map(|r| r.cells.iter().map(ToString::to_string).collect())
+        .collect())
+}
+
+#[tokio::test]
+async fn sql_queries_succeed_and_each_refusal_has_its_own_code() {
+    let mut settings = hosted_settings();
+    settings.limits = QueryLimits {
+        max_rows: 3,
+        timeout: Duration::from_millis(300),
+        ..QueryLimits::default()
+    };
+    let (server, _feed, ticks) = Server::fed(settings).await;
+    let client = experiment(&server);
+
+    let rows = sql(&client, "SELECT count(*) FROM genotypes")
+        .await
+        .unwrap();
+    assert_eq!(rows, [["4"]]);
+    let response = client
+        .query_phylogeny_sql(QueryPhylogenySqlRequest {
+            sql: "SELECT genotype, species FROM genotypes ORDER BY genotype LIMIT 2".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(response.view().columns.len(), 2);
+
+    let code = |e: ConnectError| e.code;
+    assert_eq!(
+        code(sql(&client, "DELETE FROM genotypes").await.unwrap_err()),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(sql(&client, "SELECT * FROM genotypes").await.unwrap_err()),
+        ErrorCode::ResourceExhausted
+    );
+    assert_eq!(
+        code(
+            sql(&client, "SELECT nope FROM genotypes")
+                .await
+                .unwrap_err()
+        ),
+        ErrorCode::Internal
+    );
+
+    // A query that runs out of time is cut off, and the world goes on ticking meanwhile.
+    let before = ticks.load(Ordering::SeqCst);
+    let slow =
+        "SELECT count(*) FROM range(3000000) a, range(3000000) b WHERE (a.range + b.range) % 7 = 1";
+    assert_eq!(
+        code(sql(&client, slow).await.unwrap_err()),
+        ErrorCode::DeadlineExceeded
+    );
+    assert!(
+        ticks.load(Ordering::SeqCst) >= before + 10,
+        "ticks stalled during a query"
+    );
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_genome_by_hash_equals_the_core_table_for_founders_and_born_genotypes() {
+    let server = Server::ticking(hosted_settings()).await;
+    let observation =
+        ObservationServiceClient::new(HttpClient::plaintext(), server.config(Protocol::Connect));
+    let tick = loop {
+        let response = observation
+            .get_state_hash(GetStateHashRequest::default())
+            .await
+            .expect("hash");
+        if response.view().tick >= 8 {
+            break response.view().tick;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    let mut reference = busy_world(HOSTED_SEED);
+    reference.step(tick);
+    let table = &reference.state().genotypes;
+    assert!(table.len() > 4, "the run must create genotypes");
+    for (id, genotype) in table.iter() {
+        let mut found = None;
+        for _ in 0..4_000 {
+            let request = GetGenomeByHashRequest {
+                hash: genotype.hash.to_vec(),
+                ..Default::default()
+            };
+            match observation.get_genome_by_hash(request).await {
+                Ok(response) => {
+                    found = Some(response.view().genome.to_vec());
+                    break;
+                }
+                // The telemetry thread may not have folded the tick yet.
+                Err(e) if e.code == ErrorCode::NotFound => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        assert_eq!(found, Some(genotype.genome.encode()), "genotype {id:?}");
+    }
+    let unknown = GetGenomeByHashRequest {
+        hash: vec![9; 32],
+        ..Default::default()
+    };
+    let err = observation.get_genome_by_hash(unknown).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let short = GetGenomeByHashRequest {
+        hash: vec![9; 5],
+        ..Default::default()
+    };
+    let err = observation.get_genome_by_hash(short).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    server.stop().await.expect("a clean stop");
+}
+
+/// A server with a real telemetry host whose health job is `job`, and its tick counter.
+async fn with_health(job: Arc<health::HealthJob>) -> (Server, Feed, Arc<AtomicU64>) {
+    let world = busy_world(HOSTED_SEED);
+    let (feed, mut host) = hosted(&world, hosted_settings());
+    host.health = job;
+    let ticks = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&ticks);
+    let initial = Snapshot::of(&world);
+    let server = Server::start_hosted(
+        Duration::from_millis(5),
+        initial,
+        move || {
+            let tick = counter.fetch_add(1, Ordering::SeqCst) + 1;
+            Snapshot {
+                tick,
+                hash: [0; 32],
+            }
+        },
+        Some(host),
+    )
+    .await;
+    (server, feed, ticks)
+}
+
+fn busy_rules() -> Rules {
+    BUSY_RULES.parse().expect("valid rules")
+}
+
+#[tokio::test]
+async fn a_running_benchmark_answers_unavailable_with_a_retry_hint_and_ticks_continue() {
+    let job = health::HealthJob::stuck(busy_rules(), SHAPE, RunParams::protocol());
+    let (server, _feed, ticks) = with_health(job).await;
+    let client = experiment(&server);
+    let before = ticks.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        let err = client
+            .get_health_matrix(GetHealthMatrixRequest::default())
+            .await
+            .expect_err("still running");
+        assert_eq!(err.code, ErrorCode::Unavailable);
+        assert_eq!(
+            err.response_headers()
+                .get("retry-after")
+                .map(http::HeaderValue::as_bytes),
+            Some(&b"5"[..])
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(ticks.load(Ordering::SeqCst) >= before + 5, "ticks stalled");
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_benchmark_that_cannot_build_its_world_is_a_cached_typed_error() {
+    // 5,000 founders on a tile whose rules allow 400.
+    let job = health::HealthJob::new(busy_rules(), (1, 5_000), RunParams::protocol());
+    let (server, _feed, _ticks) = with_health(job).await;
+    let client = experiment(&server);
+    let mut first = None;
+    for _ in 0..1_000 {
+        match client
+            .get_health_matrix(GetHealthMatrixRequest::default())
+            .await
+        {
+            Err(e) if e.code == ErrorCode::Unavailable => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            other => {
+                first = Some(other.map(|_| ()).expect_err("a failure"));
+                break;
+            }
+        }
+    }
+    let first = first.expect("the failure arrives");
+    assert_eq!(first.code, ErrorCode::FailedPrecondition);
+    // Cached: the same error again, not a second run.
+    let again = client
+        .get_health_matrix(GetHealthMatrixRequest::default())
+        .await
+        .expect_err("cached");
+    assert_eq!(again.code, ErrorCode::FailedPrecondition);
+    assert_eq!(again.message, first.message);
+    server.stop().await.expect("a clean stop");
+}
+
+#[test]
+fn the_response_carries_provenance_verdicts_and_the_matrix() {
+    let matrix = |provenance, adaptive_verdict, non_plateau_verdict| HealthMatrix {
+        provenance,
+        ticks: 7,
+        seed_count: 3,
+        adaptive: Vec::new(),
+        adaptive_verdict,
+        non_plateau: Vec::new(),
+        non_plateau_verdict,
+        not_computed: Vec::new(),
+        seeds: Vec::new(),
+    };
+    let scored = health::response(&matrix(Provenance::Protocol, Verdict::Pass, Verdict::Fail));
+    assert_eq!(
+        scored.provenance,
+        HealthProvenance::HEALTH_PROVENANCE_PROTOCOL
+    );
+    assert_eq!(scored.adaptive_verdict, HealthVerdict::HEALTH_VERDICT_PASS);
+    assert_eq!(
+        scored.non_plateau_verdict,
+        HealthVerdict::HEALTH_VERDICT_FAIL
+    );
+    assert_eq!((scored.ticks, scored.seed_count), (7, 3));
+    assert!(scored.matrix_json.contains("\"provenance\": \"protocol\""));
+    let tiny = Provenance::NonProtocol {
+        ticks: 7,
+        seed_count: 3,
+    };
+    for (verdict, expected) in [
+        (
+            Verdict::NotAvailable,
+            HealthVerdict::HEALTH_VERDICT_NOT_AVAILABLE,
+        ),
+        (
+            Verdict::NotComputed,
+            HealthVerdict::HEALTH_VERDICT_NOT_COMPUTED,
+        ),
+        (Verdict::NotScored, HealthVerdict::HEALTH_VERDICT_NOT_SCORED),
+    ] {
+        let r = health::response(&matrix(tiny, verdict, verdict));
+        assert_eq!(
+            r.provenance,
+            HealthProvenance::HEALTH_PROVENANCE_NON_PROTOCOL
+        );
+        assert_eq!(r.adaptive_verdict, expected);
+    }
+}
+
+/// A tiny benchmark through the handler: the first call starts it, ticks continue while it
+/// runs, the matrix arrives marked non-protocol and not scored, and later calls return the
+/// same cached matrix.
+#[cfg(feature = "test-protocol")]
+#[tokio::test]
+async fn a_polled_tiny_benchmark_is_a_cached_non_protocol_matrix() {
+    let job = health::HealthJob::new(busy_rules(), SHAPE, RunParams::overridden(1_500, 3));
+    let (server, _feed, ticks) = with_health(job).await;
+    let client = experiment(&server);
+    let first = client
+        .get_health_matrix(GetHealthMatrixRequest::default())
+        .await
+        .expect_err("the first call starts the job");
+    assert_eq!(first.code, ErrorCode::Unavailable);
+    assert_eq!(
+        first
+            .response_headers()
+            .get("retry-after")
+            .map(http::HeaderValue::as_bytes),
+        Some(&b"5"[..])
+    );
+    // The tick thread keeps ticking while the job runs.
+    let started = ticks.load(Ordering::SeqCst);
+    let mut json = None;
+    // Up to five minutes: coverage builds run the benchmark many times slower.
+    for _ in 0..15_000 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        match client
+            .get_health_matrix(GetHealthMatrixRequest::default())
+            .await
+        {
+            Ok(response) => {
+                let view = response.view();
+                assert_eq!(
+                    view.provenance,
+                    HealthProvenance::HEALTH_PROVENANCE_NON_PROTOCOL
+                );
+                assert_eq!(
+                    view.adaptive_verdict,
+                    HealthVerdict::HEALTH_VERDICT_NOT_SCORED
+                );
+                assert_eq!(
+                    view.non_plateau_verdict,
+                    HealthVerdict::HEALTH_VERDICT_NOT_SCORED
+                );
+                assert_eq!((view.ticks, view.seed_count), (1_500, 3));
+                json = Some(view.matrix_json.to_owned());
+                break;
+            }
+            Err(e) => assert_eq!(e.code, ErrorCode::Unavailable, "{e:?}"),
+        }
+    }
+    let json = json.expect("the matrix arrives");
+    assert!(
+        ticks.load(Ordering::SeqCst) >= started + 5,
+        "ticks stalled during the run"
+    );
+    for _ in 0..2 {
+        let again = client
+            .get_health_matrix(GetHealthMatrixRequest::default())
+            .await
+            .expect("cached");
+        assert_eq!(again.view().matrix_json, json.as_str());
+    }
+    server.stop().await.expect("a clean stop");
 }
