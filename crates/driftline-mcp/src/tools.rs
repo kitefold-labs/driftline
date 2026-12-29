@@ -151,7 +151,7 @@ pub fn definitions() -> Vec<Tool> {
             SHADOW,
             "Replays the live run's demographic tape with selection removed (a neutral shadow \
              control) and reports whether the shadow's population counts match on every tape \
-             row. A single call: a run longer than 600 s ends in a client timeout error even if \
+             row. A single call: a run longer than the client's timeout ends in a client timeout error even if \
              the server is still working.",
             schema(&json!({
                 "type": "object",
