@@ -12,7 +12,7 @@ fn rules(max_per_tile: i64) -> Rules {
          [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
          [division]\nmin_energy = 8\nmin_store = 2\n\
          [mutation]\npoint_ppm = 150000\nweight_ppm = 200000\nduplication_ppm = 100000\n\
-         deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n"
+         deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n[speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n"
     )
     .parse()
     .unwrap()
@@ -29,12 +29,12 @@ fn hashes_match_committed_values() {
     let mut world = World::new(SEED, &rules(200), 2, 50).unwrap();
     assert_eq!(
         hex(world.hash()),
-        "be0ddd5dd1e8873a3bbdca1a184f8e02180353569993d41a97fd72c837bb9d6b"
+        "6420dc862c539c325bbe153e66fe66f19dce2135c211d31554f99042ce459a13"
     );
     world.step(3);
     assert_eq!(
         hex(world.hash()),
-        "7cfa349161a6b101dc24157991262b36e329dbeb7f0f10d2b6f5af8ef26c992e"
+        "6ac9fd5678cdd817cf3dccb457e9d834e2784d4c82bc9b0f3d5927b316dc1174"
     );
 }
 

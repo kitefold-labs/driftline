@@ -12,7 +12,7 @@ fn rules(max_per_tile: u32, ppm: u32) -> Rules {
          [chemistry]\ndiffusion_rate = 0\ndecomposition_rate = 0\ne_c = 4\n\
          [division]\nmin_energy = 8\nmin_store = 2\n\
          [mutation]\npoint_ppm = {ppm}\nweight_ppm = {ppm}\nduplication_ppm = {ppm}\n\
-         deletion_ppm = {ppm}\nconnection_ppm = {ppm}\ncondition_ppm = {ppm}\nmax_ppm = 1000000\n"
+         deletion_ppm = {ppm}\nconnection_ppm = {ppm}\ncondition_ppm = {ppm}\nmax_ppm = 1000000\n[speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n"
     )
     .parse()
     .unwrap()
@@ -29,6 +29,7 @@ impl World {
     /// `tiles` tiles of `capacity`, each seeded with `founders` organisms that have no
     /// genes, so they ask to divide every tick, and a nutrient gradient to sense.
     fn new(tiles: u32, capacity: u32, founders: u32, rules: Rules) -> Self {
+        let tau = rules.speciation.tau();
         let mut genotypes = GenotypeTable::new();
         let mut next_entity_id = 0;
         let tiles = (0..tiles)
@@ -46,7 +47,7 @@ impl World {
                         next_entity_id += 1;
                         Organism {
                             id,
-                            genotype: genotypes.intern(Genome::new(vec![]).unwrap()).0,
+                            genotype: genotypes.intern(Genome::new(vec![]).unwrap(), tau).0,
                             x: Fx::from_int(i32::try_from(2 * i + t).unwrap()),
                             y: Fx::from_int(5),
                             energy: Fx::from_int(1_000),
@@ -83,6 +84,7 @@ impl World {
         serial_commit(
             &mut self.tiles,
             &mut self.genotypes,
+            &self.rules,
             &mut self.next_entity_id,
         );
     }

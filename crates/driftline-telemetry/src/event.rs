@@ -20,7 +20,7 @@ pub enum SimEvent {
         parent_a: Option<GenotypeId>,
         /// Second parent; always `None` while reproduction is asexual.
         parent_b: Option<GenotypeId>,
-        /// Species, 0 until species exist.
+        /// The genotype's species.
         species: u32,
     },
     /// A genotype's last organism died.
@@ -30,12 +30,15 @@ pub enum SimEvent {
         /// The genotype.
         genotype: GenotypeId,
     },
-    /// A genotype started a new species.
+    /// A genotype started a new species: for each species in the table when telemetry starts,
+    /// at that tick, then for each birth whose record says it founded one.
     SpeciesFounded {
         /// Tick of founding.
         tick: u64,
         /// The new species.
         species: u32,
+        /// The species of the founder's first parent; `None` for a species of the seeded table.
+        parent_species: Option<u32>,
         /// Its first genotype.
         founder: GenotypeId,
     },

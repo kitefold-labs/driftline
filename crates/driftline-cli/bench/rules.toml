@@ -24,3 +24,7 @@ deletion_ppm = 500
 connection_ppm = 1000
 condition_ppm = 200
 max_ppm = 500000
+
+[speciation]
+tau_speciation = 16384
+unshared_take_ppm = 500000

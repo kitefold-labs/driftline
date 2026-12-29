@@ -331,7 +331,8 @@ fn actions_follow_the_output_nodes() {
     // switches ingest and divide off: ingest by exactly cancelling the default bias.
     let bias = |id, node, value| Gene::node_bias(HomologyId(id), Condition::Always, node, value);
     let mut genotypes = GenotypeTable::new();
-    genotypes.intern(Genome::new(vec![]).unwrap());
+    let tau = Fx::from_raw(1 << 14);
+    genotypes.intern(Genome::new(vec![]).unwrap(), tau);
     genotypes.intern(
         Genome::new(vec![
             bias(1, node::THRUST, -128),
@@ -340,6 +341,7 @@ fn actions_follow_the_output_nodes() {
             bias(4, node::DIVIDE, -1_000),
         ])
         .unwrap(),
+        tau,
     );
     let mut organisms = Organisms::with_capacity(4);
     let row = |id, genotype| Organism {

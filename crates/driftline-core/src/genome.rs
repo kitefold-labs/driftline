@@ -2,10 +2,15 @@
 //! (design doc sections 4.3 and 4.5).
 //!
 //! Encoding: a `u32` little-endian gene count, then each gene's 16 bytes, no padding.
+//!
+//! `distance` adds the genetic distance between genomes, `mate` and `crossover`.
 
 use crate::gene::{GENE_BYTES, Gene, GeneError};
 use std::error::Error;
 use std::fmt;
+
+mod distance;
+pub use distance::{CROSSOVER_SALT, MateError, Side, crossover, genetic_distance, mate};
 
 /// Why a genome could not be built or decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

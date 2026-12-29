@@ -223,6 +223,7 @@ fn recorder_finish_reports_births_that_arrive_out_of_order() {
         parent_b: None,
         child: GenotypeId(0),
         born: None,
+        founded: None,
     };
     let mut recorder = TapeRecorder::new();
     recorder.observe(2, &birth(0));
@@ -239,6 +240,7 @@ fn recorder_splits_births_by_whether_there_is_a_second_parent() {
         parent_b,
         child: GenotypeId(0),
         born: None,
+        founded: None,
     };
     let mut recorder = TapeRecorder::new();
     recorder.observe(1, &birth(Some(GenotypeId(1))));

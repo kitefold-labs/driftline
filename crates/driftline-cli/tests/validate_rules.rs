@@ -7,7 +7,7 @@ const VALID: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms
      [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
      [division]\nmin_energy = 8\nmin_store = 2\n\
      [mutation]\npoint_ppm = 2000\nweight_ppm = 5000\nduplication_ppm = 500\n\
-     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n";
+     deletion_ppm = 500\nconnection_ppm = 1000\ncondition_ppm = 200\nmax_ppm = 500000\n[speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_driftline-cli"))

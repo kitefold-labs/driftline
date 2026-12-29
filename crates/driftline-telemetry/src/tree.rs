@@ -3,7 +3,7 @@
 
 use crate::TelemetryConfig;
 use crate::event::SimEvent;
-use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable};
+use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable, SpeciesId};
 use std::collections::BTreeMap;
 
 /// One genotype in the tree.
@@ -17,7 +17,7 @@ pub struct Node {
     pub parent_a: Option<GenotypeId>,
     /// Second parent; always `None` while reproduction is asexual.
     pub parent_b: Option<GenotypeId>,
-    /// Species, 0 until species exist.
+    /// The species, from the core table for a founder and from the birth record otherwise.
     pub species: u32,
     /// Tick the genotype entered the tree; a later one if it was folded and came back.
     pub origin_tick: u64,
@@ -59,10 +59,16 @@ pub struct GenotypeTree {
 }
 
 impl GenotypeTree {
-    /// A tree seeded with the living genotypes in `table`: roots with their hash and genome,
-    /// and a `GenotypeCreated` event each at `tick`, the world's current tick. Extinct entries
-    /// are left out; one that comes back enters the tree at that birth. `tile_of` says which
-    /// tile each root is on.
+    /// A tree seeded with the living genotypes in `table`: roots with their hash, genome and
+    /// species, and a `GenotypeCreated` event each at `tick`, the world's current tick, then a
+    /// `SpeciesFounded` event at `tick` for every species in the table. Extinct genotypes are
+    /// left out; one that comes back enters the tree at that birth. Species are all kept, so
+    /// a species' founder may be a genotype the tree does not hold. `tile_of` says which tile
+    /// each root is on. This is the only place the tree reads the table: births carry their
+    /// species in the record.
+    ///
+    /// # Panics
+    /// If a species in the table has no representative (a corrupt table).
     #[must_use]
     pub fn from_table(
         table: &GenotypeTable,
@@ -79,11 +85,29 @@ impl GenotypeTree {
         };
         for (id, g) in table.iter().filter(|(_, g)| g.live_count > 0) {
             let tile = tile_of(id);
-            tree.insert(id, &g.hash, &g.genome, [None, None], tick, tile);
+            tree.insert(
+                id,
+                &g.hash,
+                &g.genome,
+                [None, None],
+                g.species.0,
+                (tick, tile),
+            );
             if let Some(node) = tree.nodes.get_mut(&id) {
                 node.live_count = g.live_count;
                 node.peak_abundance = g.live_count;
             }
+        }
+        for species in 0..table.species_count() {
+            let founder = table
+                .representative(SpeciesId(species))
+                .expect("species ids are dense");
+            tree.events.push(SimEvent::SpeciesFounded {
+                tick,
+                species,
+                parent_species: None,
+                founder,
+            });
         }
         tree
     }
@@ -94,8 +118,8 @@ impl GenotypeTree {
         hash: &[u8; 32],
         genome: &Genome,
         parents: [Option<GenotypeId>; 2],
-        tick: u64,
-        tile: u16,
+        species: u32,
+        (tick, tile): (u64, u16),
     ) {
         self.nodes.insert(
             id,
@@ -104,7 +128,7 @@ impl GenotypeTree {
                 genome: genome.clone(),
                 parent_a: parents[0],
                 parent_b: parents[1],
-                species: 0,
+                species,
                 origin_tick: tick,
                 origin_tile: tile,
                 live_count: 0,
@@ -121,14 +145,16 @@ impl GenotypeTree {
             hash: *hash,
             parent_a: parents[0],
             parent_b: parents[1],
-            species: 0,
+            species,
         });
     }
 
     /// Records one birth from the core hook: a genotype the tree does not hold becomes a
-    /// node (copying its genome out of the record) and its parent gains a child; the child's
-    /// count goes up. A genotype that returns after it was folded is a new node; one that
-    /// returns while its extinct node is still here keeps that node, parents included.
+    /// node (copying its genome and species out of the record) and its parent gains a child,
+    /// and a founded species emits `SpeciesFounded` after the genotype's own event; the
+    /// child's count goes up. A genotype that returns after it was folded is a new node; one
+    /// that returns while its extinct node is still here keeps that node, parents included.
+    /// It reads only the tick and the record, never the core table.
     ///
     /// # Panics
     /// If the record names a genotype the tree does not hold (the tree was not seeded from
@@ -137,18 +163,28 @@ impl GenotypeTree {
         if let Some(born) = record.born
             && !self.nodes.contains_key(&record.child)
         {
+            let parent = self
+                .nodes
+                .get_mut(&record.parent)
+                .expect("a birth's parent is in the tree");
+            parent.children += 1;
+            let parent_species = parent.species;
             self.insert(
                 record.child,
                 born.hash,
                 born.genome,
                 [Some(record.parent), record.parent_b],
-                tick,
-                record.tile,
+                born.species.0,
+                (tick, record.tile),
             );
-            self.nodes
-                .get_mut(&record.parent)
-                .expect("a birth's parent is in the tree")
-                .children += 1;
+            if let Some(species) = record.founded {
+                self.events.push(SimEvent::SpeciesFounded {
+                    tick,
+                    species: species.0,
+                    parent_species: Some(parent_species),
+                    founder: record.child,
+                });
+            }
         }
         let node = self
             .nodes
