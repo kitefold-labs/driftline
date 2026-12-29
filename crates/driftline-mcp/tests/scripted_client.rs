@@ -1,4 +1,4 @@
-//! The milestone's agent exit criterion, end to end: a scripted MCP client talks to the real
+//! The agent scenario, end to end: a scripted MCP client talks to the real
 //! `driftline-mcp` binary, which talks to a real `driftline-cli serve`.
 //!
 //! It needs a `driftline-cli` built with `--features test-protocol`, whose path comes in
