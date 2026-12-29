@@ -13,6 +13,7 @@ pub mod store;
 pub mod tape;
 pub mod tier;
 pub mod tree;
+pub mod volume;
 
 pub use census::CensusRow;
 pub use event::SimEvent;

@@ -16,6 +16,7 @@ driftline-telemetry = { path = "../driftline-telemetry" }
 http = "1.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 
 [features]
@@ -23,9 +24,6 @@ tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "signal",
 # benchmark. For tests and scripted clients only: a result made with them is marked
 # non-protocol and is never scored. Never enable it in a release build.
 test-protocol = ["driftline-telemetry/test-protocol"]
-
-[dev-dependencies]
-tempfile = "3.27.0"
 
 [lints]
 workspace = true

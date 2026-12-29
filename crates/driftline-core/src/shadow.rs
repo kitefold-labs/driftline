@@ -152,9 +152,10 @@ impl fmt::Display for ShadowError {
                 "tick {tick}, tile {tile}: the row is out of order, outside the run, on a \
                  missing tile, or over the tile's capacity"
             ),
-            Self::Unsupported(column) => write!(
+            Self::Unsupported(name) => write!(
                 f,
-                "the tape has a non-zero {column} count, which the shadow control cannot apply"
+                "the tape has a non-zero count in a column or tier the shadow control cannot \
+                 apply: {name}"
             ),
         }
     }

@@ -20,6 +20,7 @@ use driftline_proto::v1::{HealthProvenance, HealthVerdict};
 use driftline_telemetry::metrics::{HealthMatrix, Provenance, RunParams, Verdict};
 use driftline_telemetry::{Counts, QueryLimits, TapeRow, Tier};
 
+use crate::telemetry::tests::{SHAPE, rules as busy_rules, world as busy_world};
 use crate::telemetry::{Batch, Feed, Settings};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -371,20 +372,7 @@ async fn run_reports_an_address_that_is_already_taken() {
     );
 }
 
-/// Rules that divide and mutate, and the shape of the worlds built from them below.
-const BUSY_RULES: &str = "[limits]\nmax_energy = 1024\nmax_store = 512\nmax_organisms_per_tile = 400\n\
-     [chemistry]\ndiffusion_rate = 8192\ndecomposition_rate = 3277\ne_c = 4\n\
-     [division]\nmin_energy = 8\nmin_store = 2\n\
-     [mutation]\npoint_ppm = 150000\nweight_ppm = 200000\nduplication_ppm = 100000\n\
-     deletion_ppm = 50000\nconnection_ppm = 150000\ncondition_ppm = 50000\nmax_ppm = 600000\n\
-     [speciation]\ntau_speciation = 16384\nunshared_take_ppm = 500000\n";
-const SHAPE: (u16, u32) = (3, 60);
 const HOSTED_SEED: u64 = 7;
-
-fn busy_world(seed: u64) -> World {
-    let rules: Rules = BUSY_RULES.parse().expect("valid rules");
-    World::new(seed, &rules, SHAPE.0, SHAPE.1).expect("founders fit")
-}
 
 fn hosted_settings() -> Settings {
     Settings {
@@ -446,14 +434,10 @@ fn hosted(world: &World, settings: Settings) -> (Feed, Host) {
         telemetry::start(seeded, (initial.tick, initial.hash), settings).expect("thread");
     let host = Host {
         handle,
-        rules: BUSY_RULES.parse().expect("valid rules"),
+        rules: busy_rules(),
         seed: HOSTED_SEED,
         shape: SHAPE,
-        health: health::HealthJob::new(
-            BUSY_RULES.parse().expect("valid rules"),
-            SHAPE,
-            RunParams::protocol(),
-        ),
+        health: health::HealthJob::new(busy_rules(), SHAPE, RunParams::protocol()),
     };
     (feed, host)
 }
@@ -526,7 +510,7 @@ async fn a_shadow_of_the_served_run_matches_and_has_a_hash_of_its_own() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(tick >= 6, "the world never reached tick 6");
-    // An earlier tick covers a prefix of the tape and has no live hash to report.
+    // An earlier tick covers a prefix of the tape and has no live hash or count to report.
     let earlier = RunShadowControlRequest {
         ticks: 3,
         ..request()
@@ -534,6 +518,8 @@ async fn a_shadow_of_the_served_run_matches_and_has_a_hash_of_its_own() {
     let response = client.run_shadow_control(earlier).await.expect("matches");
     assert_eq!(response.view().tick, 3);
     assert_eq!(response.view().live_hash.len(), 0);
+    assert_eq!(response.view().live_genotypes, 0);
+    assert!(response.view().shadow_genotypes >= 4);
     server.stop().await.expect("a clean stop");
 }
 
@@ -683,7 +669,7 @@ async fn a_shadow_runs_off_the_tick_thread() {
     server.stop().await.expect("a clean stop");
 }
 
-/// Waits until the served world has passed `tick`, and returns the sql client's answer.
+/// Runs `text` on the server and returns the rows as strings.
 async fn sql(
     client: &ExperimentServiceClient<HttpClient>,
     text: &str,
@@ -740,7 +726,7 @@ async fn sql_queries_succeed_and_each_refusal_has_its_own_code() {
                 .await
                 .unwrap_err()
         ),
-        ErrorCode::Internal
+        ErrorCode::InvalidArgument
     );
 
     // A query that runs out of time is cut off, and the world goes on ticking meanwhile.
@@ -755,6 +741,35 @@ async fn sql_queries_succeed_and_each_refusal_has_its_own_code() {
         ticks.load(Ordering::SeqCst) >= before + 10,
         "ticks stalled during a query"
     );
+    server.stop().await.expect("a clean stop");
+}
+
+#[tokio::test]
+async fn a_poisoned_store_is_an_internal_error_not_a_bad_query() {
+    let world = busy_world(HOSTED_SEED);
+    let initial = Snapshot::of(&world);
+    // The interval keeps the store that is poisoned below in use.
+    let settings = Settings {
+        store_interval_ticks: 1_000,
+        ..hosted_settings()
+    };
+    let (_feed, host) = hosted(&world, settings);
+    let handle = host.handle.clone();
+    let interval = Duration::from_millis(5);
+    let server = Server::start_hosted(interval, initial, move || initial, Some(host)).await;
+
+    let store = handle
+        .store()
+        .await
+        .expect("telemetry is up")
+        .expect("a store");
+    let poisoner = std::thread::spawn(move || {
+        let _held = store.lock().expect("not poisoned yet");
+        panic!("poison the store");
+    });
+    assert!(poisoner.join().is_err());
+    let err = sql(&experiment(&server), "SELECT 1").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Internal);
     server.stop().await.expect("a clean stop");
 }
 
@@ -835,10 +850,6 @@ async fn with_health(job: Arc<health::HealthJob>) -> (Server, Feed, Arc<AtomicU6
     )
     .await;
     (server, feed, ticks)
-}
-
-fn busy_rules() -> Rules {
-    BUSY_RULES.parse().expect("valid rules")
 }
 
 #[tokio::test]

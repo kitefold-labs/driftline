@@ -32,7 +32,7 @@
 *   **Serialization:** a canonical encoding defined in `driftline-core` replaces `bincode` for checkpoints and state hashes (§4.5).
 *   **Durability:** periodic checkpoints, a state-hash chain and a perturbation write-ahead log are added (§4.5).
 *   **Shadow controls:** the demographic tape gains migration, promotion and abiogenesis counts (§4.6, §4.8).
-*   **Storage claims:** the 95–99% pruning figure and "zero-overhead" tracking are withdrawn until measured (§4.6).
+*   **Storage claims:** the 95–99% pruning figure and "zero-overhead" tracking stay withdrawn. §4.6 now states measured volumes for the asexual regime and a pruning ratio of 0 (no deaths exist, so it says nothing about pruning on a real workload).
 *   **Agent safety:** SQL lockdown, CI-generated benchmark reports, protected metric definitions and held-out seeds are added (§6.2).
 
 ### New sections
@@ -281,7 +281,22 @@ Every `MicroPatch` and `MesoArena` uses a flat, two-pass **Counting-Sort Uniform
 *   **Genotype census.** Every Meso Tick, each tile emits `(genotype, tier, count)` rows. This is the abundance time series that evolutionary-activity statistics need.
 *   **Permanent `DemographicTape`.** Per `(tick, tile, tier)`: asexual births, sexual births, deaths, migrations in, migrations out, promotions out (Micro cells consumed), promotions in (Meso organisms created) and abiogenesis count. Rows that are all zero are omitted.
 *   **Hot window.** Full-resolution census and events are kept for the most recent **1,000,000 ticks** (roughly 9–28 hours of canonical wall time). Older census data is downsampled to one row set per Macro Tick.
-*   **Storage expectations.** At 30 ticks/s and 162 tiles the tape is on the order of 30 GB/day before columnar compression. Actual compressed size and the pruning ratio of the genotype tree, particularly once sexual reproduction is common, are to be measured in Phase 2 and are not promised here.
+*   **Storage expectations (measured, asexual regime).** Measured with `driftline-cli telemetry-bench`, which writes the tape, census, events and genotype tree as zstd Parquet (bundled DuckDB v2.0.1, crate `duckdb` 1.20001.0) and reports integers. Setup: 162 tiles, `crates/driftline-cli/bench/telemetry-rules.toml` (a copy of the benchmark rules with `max_organisms_per_tile` = 200), 50 founders per tile, census every 100 ticks, seeds 1 to 3 at commit `216735cd736c37c048b71720e3677cfc546194fb`. Command: `target/release/driftline-cli telemetry-bench crates/driftline-cli/bench/telemetry-rules.toml --seed S --ticks T --tiles 162 --organisms 50`, with T = 10,000 (one Macro Tick) and 30,000. Sizes are compressed bytes on the machine that ran it. `bytes/tick` is total divided by ticks with the remainder dropped, so it is coarse; the totals are exact.
+
+    | Seed | Ticks | Births | Last birth tick | Tape | Census | Events | Tree | Total | Bytes/tick | Nodes created / retained | Pruned (ppm) |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | 1 | 10,000 | 24,300 | 3 | 3,031 | 11,621 | 10,250 | 10,282 | 35,184 | 3 | 220 / 220 | 0 |
+    | 2 | 10,000 | 24,300 | 3 | 3,099 | 11,102 | 11,651 | 11,608 | 37,460 | 3 | 257 / 257 | 0 |
+    | 3 | 10,000 | 24,300 | 3 | 2,993 | 11,826 | 10,738 | 10,786 | 36,343 | 3 | 233 / 233 | 0 |
+    | 1 | 30,000 | 24,300 | 3 | 3,031 | 33,076 | 10,250 | 10,282 | 56,639 | 1 | 220 / 220 | 0 |
+    | 2 | 30,000 | 24,300 | 3 | 3,099 | 30,842 | 11,651 | 11,608 | 57,200 | 1 | 257 / 257 | 0 |
+    | 3 | 30,000 | 24,300 | 3 | 2,993 | 32,728 | 10,738 | 10,786 | 57,245 | 1 | 233 / 233 | 0 |
+
+    Min and max over the seeds: 35,184 to 37,460 bytes (10,000 ticks) and 56,639 to 57,245 bytes (30,000 ticks). Re-running seed 1 for 10,000 ticks gave identical counts and identical file sizes (35,184 bytes). The same seed on another machine or DuckDB version may differ in size, which has not been checked.
+    *   *Births.* Each run has 24,300 births (150 per tile), and the last one is at tick 3: every tile reaches its capacity of 200 by then, and births stop. The tape gets no rows after that, so later volume is mostly census rows (seed 1: 11,621 bytes at 10,000 ticks and 33,076 at 30,000, about 1 byte per tick for all 162 tiles), which is why bytes per tick falls as the run gets longer (3 at 10,000 ticks, 1 at 30,000).
+    *   *Pruning ratio.* 0 ppm in every run: the kernel has no deaths, so no genotype goes extinct and nothing is pruned (created = retained). This is a property of today's workload. A 0 does not show that pruning works on a real workload, and it is not the 95 to 99% claim, which stays unproven. Re-running this command after deaths land would still print 0 ppm: `telemetry-bench` only feeds births to the tree (it never calls `on_release`) and keeps the default `keep_abundance = 100`, while a tree fed with deaths needs `keep_abundance = 1`, which keeps every node. The bench must be extended to feed deaths, with a pruning rule that still applies under them, before it can measure the ratio.
+    *   *Extrapolation (arithmetic, not a forecast).* `bytes_per_tick * 30 * 86_400` gives 3 * 2,592,000 = 7,776,000 bytes/day (10,000-tick runs) and 1 * 2,592,000 = 2,592,000 bytes/day (30,000-tick runs), against the 30 GB/day uncompressed estimate this replaces. It holds only for this workload: at most 200 organisms per tile, births (24,300 in total) stopped at tick 3 of 10,000 or 30,000, and no deaths, migration or promotion. It does not estimate a world with ongoing births, full-size tiles (the benchmark uses 5,000 organisms per tile), or the 1,000,000-tick hot window, which these runs never reach, so the downsampling path is not measured.
+    *   *Sexual regime: not measured.* No sexual birth path exists yet. The follow-up issue "Connect sexual reproduction to the simulation" (scope in the pull request that added species) covers it, and `telemetry-bench` is re-run for the sexual regime once it is built.
 *   **What is not recorded.** Individual parent-child pedigrees. Individual organisms can be inspected live, and their ancestry is reported at genotype level.
 
 ### 4.7 Core Rust Data Structures (`driftline-core`)
@@ -415,6 +430,8 @@ Built on the Rust MCP SDK (`rmcp`), `driftline-mcp` runs over `stdio` for local 
 *   **Actionable errors:** domain failures (budget exhausted, ledger violation, SQL timeout) are returned as tool-level errors so agents can self-correct.
 
 Bringing this forward means agents can run sweeps and analyse telemetry while the kernel's rules are still being designed.
+
+**Status (Phase 2).** `driftline-mcp` serves stdio only. Resources: `epoch` (tick and state hash; epoch details are not served), `health` and `genome/{blake3_hash}`. `ledger` is not served because the world state holds no reservoirs, and `atmosphere` because the kernel has no atmosphere. Tools: `query_phylogeny_sql`, `run_shadow_control` and `run_headless_benchmark`, which takes no arguments yet: it polls `GetHealthMatrix`, which accepts none, and refuses `seed`, `ticks` and `rules_diff_toml`. `fork_sandbox`, `queue_perturbation`, `propose_rule_pr` and remote HTTP are not built.
 
 ### 5.6 World Lifecycle
 *   **Create:** from `(world_seed, planetary profile, rules.toml)`.

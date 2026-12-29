@@ -364,9 +364,9 @@ impl Durable {
     ///
     /// # Errors
     /// [`DurableError::Perturbation`] if the kind is unknown, the apply tick is not after
-    /// the current tick, or the target does not exist or would overflow; nothing is
-    /// logged then. [`DurableError::Wal`] if the log cannot be written; the run is then
-    /// [`DurableError::Poisoned`].
+    /// the current tick, or the target does not exist or would overflow once every pending
+    /// amount for that cell is added; nothing is logged then. [`DurableError::Wal`] if the
+    /// log cannot be written; the run is then [`DurableError::Poisoned`].
     pub fn submit(&mut self, request: Request) -> Result<Perturbation, DurableError> {
         self.live()?;
         let tick = self.tick();
@@ -395,7 +395,19 @@ impl Durable {
             .ok_or(DurableError::Perturbation(
                 PerturbationError::TileOutOfRange { tile: p.tile },
             ))?;
-        p.check_fits(tile).map_err(DurableError::Perturbation)?;
+        // Each pending amount for this cell will be added too, so they must all fit together.
+        let queued = self
+            .pending
+            .iter()
+            .filter(|q| (q.tile, q.x, q.y, q.element) == (p.tile, p.x, p.y, p.element))
+            .try_fold(p.amount, |sum, q| sum.checked_add(q.amount))
+            .ok_or(DurableError::Perturbation(PerturbationError::PoolOverflow))?;
+        Perturbation {
+            amount: queued,
+            ..p
+        }
+        .check_fits(tile)
+        .map_err(DurableError::Perturbation)?;
         if let Err(e) = self.wal.append(&p) {
             // A failed write can leave half a record at the end of the log, and a later
             // record after it would make that corruption instead of a torn tail.
