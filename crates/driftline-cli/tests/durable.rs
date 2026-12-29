@@ -152,6 +152,7 @@ fn a_resumed_run_with_other_rules_starts_a_new_epoch() {
         path(dir.path()),
     ]);
     assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("not applied"), "{}", stderr(&out));
     let out = cli(&["replay", path(dir.path())]);
     assert!(
         stdout(&out).starts_with("verified 4 Macro Ticks in 2 epoch(s) up to tick 8"),
@@ -159,6 +160,38 @@ fn a_resumed_run_with_other_rules_starts_a_new_epoch() {
         stdout(&out),
         stderr(&out)
     );
+}
+
+#[test]
+fn a_rules_change_that_no_boundary_applied_is_reported() {
+    let dir = data_dir();
+    assert!(run_in(dir.path(), "4", &DURABLE).status.success());
+    let other = std::fs::read_to_string(RULES)
+        .expect("reads")
+        .replace("tau_speciation = 16384", "tau_speciation = 100");
+    let other_path = dir.path().join("other-rules.toml");
+    std::fs::write(&other_path, other).expect("writes");
+    // The next boundary is tick 6, so the run stops before the change takes effect.
+    let out = cli(&[
+        "run",
+        path(&other_path),
+        "--seed",
+        "5",
+        "--ticks",
+        "5",
+        "--data-dir",
+        path(dir.path()),
+    ]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("the rules change was not applied"),
+        "{}",
+        stderr(&out)
+    );
+    // With the same rules there is nothing to report.
+    let out = run_in(dir.path(), "5", &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
 }
 
 #[test]

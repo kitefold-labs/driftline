@@ -51,7 +51,8 @@ pub(crate) fn parse_perturb(value: &str) -> Result<(u64, u16, i32), String> {
 
 /// Runs the world in `dir` to `ticks`, starting it if the directory is empty and resuming
 /// it otherwise, and prints the state hash. Resuming with other rules queues them as a
-/// rules change, which starts a new epoch at the next Macro Tick boundary.
+/// rules change, which starts a new epoch at the next Macro Tick boundary. If `ticks` stops
+/// before that boundary, the change is dropped and a note on stderr says so.
 pub(crate) fn run(
     dir: &Path,
     rules_bytes: &[u8],
@@ -121,6 +122,11 @@ pub(crate) fn run(
         )));
     };
     durable.run(left, &mut ()).map_err(&failed)?;
+    if driftline_core::rules_hash(rules_bytes) != durable.epoch().rules_toml_hash {
+        eprintln!(
+            "note: the rules change was not applied: it needs a Macro Tick boundary after tick {tick}, and the run stopped at tick {ticks}"
+        );
+    }
     println!("{}", hex(&durable.world().hash()));
     Ok(())
 }
