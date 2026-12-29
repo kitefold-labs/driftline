@@ -507,7 +507,7 @@ fn replay_dir_verifies_every_epoch_without_changing_the_files() {
 }
 
 #[test]
-fn replay_dir_reports_a_tampered_log_and_a_missing_start_checkpoint() {
+fn replay_dir_reports_a_tampered_log_and_an_unusable_start_checkpoint() {
     let dir = tempfile::tempdir().expect("temp dir");
     finished_run(dir.path(), 100);
     rewrite_chain(dir.path(), |records| {
@@ -524,15 +524,25 @@ fn replay_dir_reports_a_tampered_log_and_a_missing_start_checkpoint() {
         ),
         "{err}"
     );
-    std::fs::remove_file(
-        dir.path()
-            .join("checkpoints")
-            .join(format!("{:020}.ckpt", 0)),
-    )
-    .expect("removes");
+    let checkpoint = dir
+        .path()
+        .join("checkpoints")
+        .join(format!("{:020}.ckpt", 0));
+    std::fs::write(&checkpoint, b"junk").expect("writes");
+    assert!(matches!(
+        replay_dir(dir.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::Replay(ReplayError::Restore(_)))
+    ));
+    std::fs::remove_file(&checkpoint).expect("removes");
     assert!(matches!(
         replay_dir(dir.path(), &cfg(100), None, &mut ()),
         Err(DurableError::NoCheckpoint)
+    ));
+    // A directory in its place exists but cannot be read as a file.
+    std::fs::create_dir(&checkpoint).expect("creates");
+    assert!(matches!(
+        replay_dir(dir.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::Io { .. })
     ));
     let empty = tempfile::tempdir().expect("temp dir");
     assert!(matches!(

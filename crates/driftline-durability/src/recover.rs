@@ -240,8 +240,9 @@ pub struct Replayed {
 /// digest. `observer` gets every event, with one epoch start per epoch.
 ///
 /// # Errors
-/// As [`recover()`], and [`DurableError::NoCheckpoint`] if an epoch's start checkpoint is
-/// missing or does not restore.
+/// As [`recover()`], except for an epoch's start checkpoint: [`DurableError::NoCheckpoint`]
+/// if it is missing, [`DurableError::Io`] if it cannot be read, and
+/// [`DurableError::Replay`] with `Restore` if it does not restore.
 pub fn replay_dir(
     dir: &Path,
     cfg: &Config,
@@ -262,9 +263,13 @@ pub fn replay_dir(
     };
     for log in epochs.iter().filter(|l| l.epoch.start_tick <= to_tick) {
         let (rules, _) = stored_rules(&store, &log.epoch)?;
-        let checkpoint = store
-            .read_checkpoint(log.epoch.start_tick)
-            .map_err(|_| DurableError::NoCheckpoint)?;
+        let checkpoint =
+            store
+                .read_checkpoint(log.epoch.start_tick)
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => DurableError::NoCheckpoint,
+                    _ => io_err("cannot read a checkpoint")(e),
+                })?;
         let replayed = replay(
             &ReplayInput {
                 checkpoint: &checkpoint,
