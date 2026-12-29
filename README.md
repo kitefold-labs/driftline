@@ -329,6 +329,15 @@ DuckDB is bundled and compiled from C++ source: the first build takes several mi
 and every build needs a C++ compiler (`g++` or `clang++`). CI builds it in each job that
 builds the workspace, on x86_64 and ARM64.
 
+`driftline-cli telemetry-bench <rules.toml> --seed N --ticks N [--tiles K] [--organisms M]`
+runs a seeded world with the tree, census and tape attached, exports them with
+`driftline_telemetry::volume` as zstd Parquet files in a temporary directory, and prints one
+JSON report of integers: compressed bytes per file, bytes per tick, births, the last tick
+with a birth, and the tree's pruning ratio in parts per million. Use
+`crates/driftline-cli/bench/telemetry-rules.toml` (capacity 200 per tile) with
+`--organisms 50`; the benchmark's own rules start full and have no births. The measured
+numbers are in design doc section 4.6.
+
 ## Evolutionary-activity and MODES metrics
 
 `driftline_telemetry::metrics` computes the statistics that show whether evolution is adaptive

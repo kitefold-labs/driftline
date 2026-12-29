@@ -1,0 +1,32 @@
+# Rules for `driftline-cli telemetry-bench` (design doc section 4.6): a copy of rules.toml
+# with only `max_organisms_per_tile` changed, from 5000 to 200. Run it with a few founders
+# per tile (--organisms 50) so each tile has room for births during the measured window. At
+# 5000 the tile starts full, has no births, and the tape would be almost empty.
+# Changing any value changes the measurements in design/Technical_Design_Document_v1.6.md.
+
+[limits]
+max_energy = 1024
+max_store = 512
+max_organisms_per_tile = 200
+
+[chemistry]
+diffusion_rate = 8192
+decomposition_rate = 3277
+e_c = 4
+
+[division]
+min_energy = 8
+min_store = 2
+
+[mutation]
+point_ppm = 2000
+weight_ppm = 5000
+duplication_ppm = 500
+deletion_ppm = 500
+connection_ppm = 1000
+condition_ppm = 200
+max_ppm = 500000
+
+[speciation]
+tau_speciation = 16384
+unshared_take_ppm = 500000

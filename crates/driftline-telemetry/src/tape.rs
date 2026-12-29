@@ -113,8 +113,8 @@ impl std::error::Error for TapeError {}
 
 /// The permanent tape. Rows are sorted by `(tick, tile, tier)` and unique.
 ///
-/// shortcut: held in memory only. At 30 ticks/s and 162 tiles the design doc (section 4.6)
-/// puts the volume near 30 GB a day; upgrade when the Parquet sink exists.
+/// shortcut: held in memory only. The measured Parquet volume of the births-only workload
+/// is in the design doc (section 4.6); upgrade when a production Parquet sink exists.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DemographicTape {
     rows: Vec<TapeRow>,

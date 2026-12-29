@@ -56,6 +56,8 @@ pub struct GenotypeTree {
     summaries: Vec<ExtinctCladeSummary>,
     events: Vec<SimEvent>,
     config: TelemetryConfig,
+    /// Nodes ever inserted, founders included.
+    created: u64,
 }
 
 impl GenotypeTree {
@@ -82,6 +84,7 @@ impl GenotypeTree {
             summaries: Vec::new(),
             events: Vec::new(),
             config,
+            created: 0,
         };
         for (id, g) in table.iter().filter(|(_, g)| g.live_count > 0) {
             let tile = tile_of(id);
@@ -138,6 +141,7 @@ impl GenotypeTree {
             },
         );
         self.by_hash.insert(*hash, id);
+        self.created += 1;
         self.events.push(SimEvent::GenotypeCreated {
             tick,
             tile,
@@ -193,6 +197,24 @@ impl GenotypeTree {
         node.live_count = node.live_count.checked_add(1).expect("live count fits u32");
         node.peak_abundance = node.peak_abundance.max(node.live_count);
         node.last_seen = tick;
+    }
+
+    /// Genotype nodes ever made, founders included.
+    #[must_use]
+    pub fn created(&self) -> u64 {
+        self.created
+    }
+
+    /// Genotype nodes in the tree now.
+    #[must_use]
+    pub fn retained(&self) -> u64 {
+        u64::try_from(self.nodes.len()).unwrap_or(u64::MAX)
+    }
+
+    /// Genotype nodes folded into extinct-clade summaries: `created` minus `retained`.
+    #[must_use]
+    pub fn pruned(&self) -> u64 {
+        self.summaries.iter().map(|s| s.genotypes).sum()
     }
 
     /// Records one death. A genotype whose count reaches 0 emits `GenotypeExtinct` and is
