@@ -120,7 +120,7 @@ CREATE TABLE census (tick UBIGINT, tile USMALLINT, genotype UINTEGER, tier VARCH
     count UINTEGER);
 CREATE TABLE events (seq UBIGINT, tick UBIGINT, event VARCHAR, tile USMALLINT,
     genotype UINTEGER, hash BLOB, parent_a UINTEGER, parent_b UINTEGER, species UINTEGER,
-    perturbation_kind UINTEGER, epoch_id UBIGINT);
+    parent_species UINTEGER, perturbation_kind UINTEGER, epoch_id UBIGINT);
 CREATE TABLE extinct_clades (clade_root UINTEGER, genotypes UBIGINT,
     peak_abundance UINTEGER, first_tick UBIGINT, last_tick UBIGINT);
 ";
@@ -267,6 +267,7 @@ struct EventRow {
     parent_a: Option<u32>,
     parent_b: Option<u32>,
     species: Option<u32>,
+    parent_species: Option<u32>,
     perturbation_kind: Option<u32>,
     epoch_id: Option<u64>,
 }
@@ -303,12 +304,14 @@ impl EventRow {
             SimEvent::SpeciesFounded {
                 tick,
                 species,
+                parent_species,
                 founder,
             } => Self {
                 name: "SpeciesFounded",
                 tick: *tick,
                 genotype: Some(founder.0),
                 species: Some(*species),
+                parent_species: *parent_species,
                 ..base
             },
             SimEvent::Abiogenesis {
@@ -379,6 +382,7 @@ fn load(conn: &Connection, t: &Telemetry) -> duckdb::Result<()> {
             r.parent_a,
             r.parent_b,
             r.species,
+            r.parent_species,
             r.perturbation_kind,
             r.epoch_id
         ])?;

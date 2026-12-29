@@ -4,7 +4,8 @@
 //! The table also assigns species (section 4.3). A species is a dense [`SpeciesId`] with one
 //! *representative* genotype, the first genotype of the species. A new genome joins a species
 //! if its genetic distance to the representative is at most `tau`, and founds one otherwise.
-//! Species are never removed, so representatives are kept for the whole run.
+//! Species are never removed, so representatives are kept for the whole run. `tau` is a rule,
+//! so the table does not store it: every call that may assign a species takes it.
 
 use crate::Fx;
 use crate::canon::{CanonError, Reader, Writer};
@@ -20,10 +21,6 @@ pub struct GenotypeId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SpeciesId(pub u32);
 
-/// The species threshold of a table nobody called [`GenotypeTable::set_tau`] on: 0.25, the
-/// default of `speciation.tau_speciation` in the README. A placeholder, like the rules.
-pub const DEFAULT_TAU: Fx = Fx::from_raw(1 << 14);
-
 /// One unique genome and how many organisms currently carry it.
 #[derive(Debug, Clone)]
 pub struct Genotype {
@@ -38,7 +35,7 @@ pub struct Genotype {
 }
 
 /// Dense, ref-counted table of genotypes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct GenotypeTable {
     entries: Vec<Genotype>,
     by_hash: BTreeMap<[u8; 32], GenotypeId>,
@@ -50,19 +47,6 @@ pub struct GenotypeTable {
     /// every representative. A representative at live count 0 keeps its role, and a new
     /// child of its species is still measured against it.
     representatives: Vec<GenotypeId>,
-    /// Not state: set from the rules, never encoded.
-    tau: Fx,
-}
-
-impl Default for GenotypeTable {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            by_hash: BTreeMap::new(),
-            representatives: Vec::new(),
-            tau: DEFAULT_TAU,
-        }
-    }
 }
 
 impl GenotypeTable {
@@ -87,12 +71,6 @@ impl GenotypeTable {
         self.entries.is_empty()
     }
 
-    /// Sets the species threshold `tau`, from `speciation.tau_speciation`. It is rules, not
-    /// state, so a table made by [`GenotypeTable::decode`] needs it set again.
-    pub fn set_tau(&mut self, tau: Fx) {
-        self.tau = tau;
-    }
-
     /// Number of species ever founded.
     ///
     /// # Panics
@@ -109,7 +87,8 @@ impl GenotypeTable {
     }
 
     /// Adds one live organism with `genome` and returns its id, appending a new entry
-    /// if the genome is new.
+    /// if the genome is new. `tau` is the rules' species threshold
+    /// ([`crate::rules::Speciation::tau`]).
     ///
     /// A new genome, which has no parent here, joins the lowest-numbered species whose
     /// representative is within `tau` of it, or founds a new species. A genome already in
@@ -119,8 +98,8 @@ impl GenotypeTable {
     ///
     /// # Panics
     /// If the live count or the table length would exceed `u32::MAX`.
-    pub fn intern(&mut self, genome: Genome) -> GenotypeId {
-        self.intern_in(genome, None).0
+    pub fn intern(&mut self, genome: Genome, tau: Fx) -> GenotypeId {
+        self.intern_in(genome, None, tau).0
     }
 
     /// [`GenotypeTable::intern`] for a child of `parent`. A new genome keeps the parent's
@@ -134,19 +113,21 @@ impl GenotypeTable {
         &mut self,
         genome: Genome,
         parent: GenotypeId,
+        tau: Fx,
     ) -> (GenotypeId, Option<SpeciesId>) {
-        self.intern_in(genome, Some(parent))
+        self.intern_in(genome, Some(parent), tau)
     }
 
-    fn within_tau(&self, species: SpeciesId, genome: &Genome) -> bool {
+    fn within_tau(&self, species: SpeciesId, genome: &Genome, tau: Fx) -> bool {
         let rep = &self.entries[idx(self.representatives[idx(species.0)].0)];
-        genetic_distance(genome, &rep.genome) <= self.tau
+        genetic_distance(genome, &rep.genome) <= tau
     }
 
     fn intern_in(
         &mut self,
         genome: Genome,
         parent: Option<GenotypeId>,
+        tau: Fx,
     ) -> (GenotypeId, Option<SpeciesId>) {
         let hash = genome.hash();
         let (id, founded) = if let Some(&id) = self.by_hash.get(&hash) {
@@ -155,11 +136,11 @@ impl GenotypeTable {
             let joined = match parent {
                 Some(p) => {
                     let species = self.get(p).expect("unknown parent genotype").species;
-                    self.within_tau(species, &genome).then_some(species)
+                    self.within_tau(species, &genome, tau).then_some(species)
                 }
                 None => (0..self.species_count())
                     .map(SpeciesId)
-                    .find(|s| self.within_tau(*s, &genome)),
+                    .find(|s| self.within_tau(*s, &genome, tau)),
             };
             let id = GenotypeId(self.len());
             let (species, founded) = joined.map_or_else(

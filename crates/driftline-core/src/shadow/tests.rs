@@ -157,7 +157,10 @@ fn selection_does_not_depend_on_the_genes() {
     let altered = |offset: i16| {
         let mut table = GenotypeTable::new();
         for i in 0..4 {
-            table.intern(Genome::new(vec![gene(i, offset + i16::try_from(i).unwrap())]).unwrap());
+            table.intern(
+                Genome::new(vec![gene(i, offset + i16::try_from(i).unwrap())]).unwrap(),
+                rules(200).speciation.tau(),
+            );
         }
         table
     };

@@ -358,7 +358,7 @@ impl World {
             .map(|index| founder_genome(seed, index))
             .collect();
         let mut genotypes = GenotypeTable::new();
-        genotypes.set_tau(rules.speciation.tau());
+        let tau = rules.speciation.tau();
         let mut next_entity_id = 0;
         let tiles = (0..tiles)
             .map(|tile_id| {
@@ -383,7 +383,7 @@ impl World {
                         next_entity_id += 1;
                         Organism {
                             id,
-                            genotype: genotypes.intern(genome.clone()).0,
+                            genotype: genotypes.intern(genome.clone(), tau).0,
                             birth_tick: 0,
                             x: fx(draws.below(SIDE << 16)),
                             y: fx(draws.below(SIDE << 16)),
@@ -496,6 +496,7 @@ impl World {
             serial_commit_with(
                 &mut state.tiles,
                 &mut state.genotypes,
+                &self.rules,
                 &mut state.next_entity_id,
                 &mut |record| observer.birth(tick, record),
             );
@@ -504,24 +505,22 @@ impl World {
     }
 
     /// A world that continues `state` under `rules`, for a state decoded from a
-    /// checkpoint. The species threshold is rules, not state, so it is set from `rules`
-    /// here, before any tick runs; without it a restored world could found different
-    /// species than the one that was saved.
+    /// checkpoint. The species threshold is rules, not state: every birth reads it from
+    /// `rules`, so a world restored under the same rules founds the same species as the one
+    /// that was saved.
     #[must_use]
-    pub fn from_state(mut state: WorldState, rules: &Rules) -> Self {
-        state.genotypes.set_tau(rules.speciation.tau());
+    pub fn from_state(state: WorldState, rules: &Rules) -> Self {
         Self {
             rules: rules.clone(),
             state,
         }
     }
 
-    /// Replaces the rules, for the start of a new epoch at a Macro Tick boundary. Sets the
-    /// species threshold from them. It applies only to genotypes interned from now on;
-    /// existing species and representatives are not reassigned, which would rewrite
+    /// Replaces the rules, for the start of a new epoch at a Macro Tick boundary. The
+    /// species threshold is read from them at each birth, so it applies only to genotypes
+    /// new from now on; existing species and representatives are not reassigned, which would rewrite
     /// hashed state.
     pub fn set_rules(&mut self, rules: &Rules) {
-        self.state.genotypes.set_tau(rules.speciation.tau());
         self.rules = rules.clone();
     }
 

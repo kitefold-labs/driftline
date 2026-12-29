@@ -227,15 +227,21 @@ fn born(ids: &[u64]) -> Vec<Organism> {
         .collect()
 }
 
+/// The species threshold; no test here depends on it.
+const TAU: Fx = Fx::from_raw(1 << 14);
+
 /// A hidden node that counts up by 1/64 per tick, so a row's value shows how many ticks
 /// its organism has lived.
 fn counting_table() -> GenotypeTable {
     let mut table = GenotypeTable::new();
     let counter = node::FIRST_HIDDEN;
-    table.intern(genome(vec![
-        bias(1, counter, 4),
-        connection(2, counter, counter, ONE),
-    ]));
+    table.intern(
+        genome(vec![
+            bias(1, counter, 4),
+            connection(2, counter, counter, ONE),
+        ]),
+        TAU,
+    );
     table
 }
 
@@ -278,7 +284,7 @@ fn new_genotypes_are_compiled_on_sync() {
     o.commit(&[], &born(&[1]));
     let mut state = ControllerState::with_capacity(2);
     state.sync(&o, &table);
-    let second = table.intern(genome(vec![bias(1, node::THRUST, ONE)]));
+    let second = table.intern(genome(vec![bias(1, node::THRUST, ONE)]), TAU);
     state.sync(&o, &table);
     assert_eq!(at(state.step(0, second), node::THRUST), 65_536);
 }
@@ -289,7 +295,7 @@ fn new_genotypes_are_compiled_on_sync() {
 fn syncing_with_another_table_panics_in_debug() {
     let table = counting_table();
     let mut other = GenotypeTable::new();
-    other.intern(genome(vec![bias(1, node::THRUST, ONE)]));
+    other.intern(genome(vec![bias(1, node::THRUST, ONE)]), TAU);
     let o = organisms(1);
     let mut state = ControllerState::with_capacity(1);
     state.sync(&o, &table);
@@ -303,7 +309,7 @@ fn syncing_with_the_same_table_after_it_grew_is_fine() {
     let mut state = ControllerState::with_capacity(1);
     state.sync(&o, &GenotypeTable::new());
     state.sync(&o, &table);
-    table.intern(genome(vec![bias(1, node::THRUST, ONE)]));
+    table.intern(genome(vec![bias(1, node::THRUST, ONE)]), TAU);
     state.sync(&o, &table);
     state.sync(&o, &table);
 }

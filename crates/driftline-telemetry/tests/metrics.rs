@@ -4,7 +4,7 @@
 mod common;
 
 use common::{genome, world};
-use driftline_core::{BirthRecord, Genome, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
+use driftline_core::{BirthRecord, Fx, Genome, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
 use driftline_telemetry::metrics::activity::component_activity;
 use driftline_telemetry::metrics::modes::modes;
 use driftline_telemetry::metrics::{Catalog, CensusBuilder, MetricsError, shadow_tree_config};
@@ -289,10 +289,10 @@ fn a_shadow_tree_keeps_a_genotype_that_dies_out_and_is_born_again() {
     let mut table = GenotypeTable::new();
     let genomes: Vec<Genome> = (1..=2).map(genome).collect();
     for g in &genomes {
-        table.intern(g.clone());
+        table.intern(g.clone(), Fx::from_raw(1 << 14));
     }
     let ids = [GenotypeId(0), GenotypeId(1)];
-    let mut tree = GenotypeTree::from_table(&table, shadow_tree_config(), |_| 0);
+    let mut tree = GenotypeTree::from_table(&table, 0, shadow_tree_config(), |_| 0);
     tree.on_release(1, ids[1]);
     assert_eq!(
         tree.node(ids[1]).unwrap().live_count,
