@@ -72,6 +72,7 @@ fn oscillator() -> Genome {
 /// A new world: in each tile two oscillators and two organisms with no genes, which
 /// divide every tick, on a nutrient gradient to sense.
 fn new_world() -> WorldState {
+    let tau = rules().speciation.tau();
     let mut genotypes = GenotypeTable::new();
     let mut next_entity_id = 0;
     let tiles = (0..TILES)
@@ -96,7 +97,7 @@ fn new_world() -> WorldState {
                     };
                     Organism {
                         id,
-                        genotype: genotypes.intern(genome).0,
+                        genotype: genotypes.intern(genome, tau).0,
                         x: Fx::from_int(3 * i + t),
                         y: Fx::from_int(5),
                         heading: 0x1234,
@@ -136,14 +137,18 @@ fn step(world: &mut WorldState, rules: &Rules) {
     serial_commit(
         &mut world.tiles,
         &mut world.genotypes,
+        rules,
         &mut world.next_entity_id,
     );
 }
 
-fn run(mut world: WorldState, ticks: u64) -> WorldState {
-    let rules = rules();
+fn run(world: WorldState, ticks: u64) -> WorldState {
+    run_with(world, ticks, &rules())
+}
+
+fn run_with(mut world: WorldState, ticks: u64, rules: &Rules) -> WorldState {
     for _ in 0..ticks {
-        step(&mut world, &rules);
+        step(&mut world, rules);
     }
     world
 }
@@ -176,7 +181,10 @@ fn tiny(tiles: &[&[Organism]]) -> WorldState {
         .map(|rows| {
             let mut tile = Tile::with_capacity(CAPACITY);
             for row in *rows {
-                genotypes.intern(Genome::new(vec![]).expect("no genes"));
+                genotypes.intern(
+                    Genome::new(vec![]).expect("no genes"),
+                    rules().speciation.tau(),
+                );
                 next_entity_id = next_entity_id.max(row.id + 1);
             }
             tile.organisms.commit(&[], rows);
@@ -377,6 +385,29 @@ fn running_straight_through_equals_save_restore_and_continue() {
     }
 }
 
+/// The species threshold is a rule and not in the checkpoint, so a resumed run must take it
+/// from the rules it is stepped with.
+#[test]
+fn a_resumed_run_founds_the_same_species_at_any_tau() {
+    const TICKS: u64 = 8;
+    let mut species = Vec::new();
+    for tau in [0, 16_384, 131_072] {
+        let mut rules = rules();
+        rules.speciation.tau_speciation = tau;
+        let straight = run_with(new_world(), TICKS, &rules);
+        let checkpoint = run_with(new_world(), 2, &rules).checkpoint();
+        let resumed = run_with(restore(&checkpoint).unwrap(), TICKS - 2, &rules);
+        assert_eq!(
+            hex(resumed.state_hash()),
+            hex(straight.state_hash()),
+            "tau {tau}"
+        );
+        species.push(straight.genotypes.species_count());
+    }
+    // The threshold matters in this run: a larger one founds fewer species.
+    assert!(species.is_sorted_by(|a, b| a > b), "{species:?}");
+}
+
 #[test]
 #[should_panic(expected = "between ticks")]
 fn a_tile_with_pending_births_is_not_encoded() {
@@ -548,7 +579,9 @@ fn a_bad_genome_table_or_patch_is_rejected() {
 #[test]
 fn flipped_and_truncated_bytes_never_panic() {
     let mut world = tiny(&[&[org(1), org(5)]]);
-    world.genotypes.intern(oscillator());
+    world
+        .genotypes
+        .intern(oscillator(), rules().speciation.tau());
     world.genotypes.release(GenotypeId(1));
     let bytes = encoded(&world);
     assert!(decode(&bytes).is_ok());

@@ -3,7 +3,7 @@
 mod common;
 
 use common::genome;
-use driftline_core::{BirthRecord, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
+use driftline_core::{BirthRecord, Fx, GenotypeId, GenotypeTable, NewGenotype, SpeciesId};
 use driftline_telemetry::{GenotypeTree, SimEvent, TelemetryConfig};
 
 fn config(keep_abundance: u32, keep_ticks: u64) -> TelemetryConfig {
@@ -18,9 +18,9 @@ fn config(keep_abundance: u32, keep_ticks: u64) -> TelemetryConfig {
 fn seeded(live: u32, config: TelemetryConfig) -> GenotypeTree {
     let mut table = GenotypeTable::new();
     for _ in 0..live {
-        table.intern(genome(0));
+        table.intern(genome(0), Fx::from_raw(1 << 14));
     }
-    GenotypeTree::from_table(&table, config, |_| 2)
+    GenotypeTree::from_table(&table, 0, config, |_| 2)
 }
 
 /// A birth of `child`, with genome `genome(child)`, from `parent` when nothing alive has it.
@@ -96,10 +96,59 @@ fn founders_are_roots_with_their_hash_and_genome() {
             SimEvent::SpeciesFounded {
                 tick: 0,
                 species: 0,
+                parent_species: None,
                 founder: GenotypeId(0),
             }
         ]
     );
+}
+
+#[test]
+fn seeding_at_a_later_tick_skips_extinct_entries_and_starts_the_living_there() {
+    let mut table = GenotypeTable::new();
+    let dead = table.intern(genome(0), Fx::from_raw(1 << 14));
+    let live = table.intern(genome(1), Fx::from_raw(1 << 14));
+    table.release(dead);
+    let mut tree = GenotypeTree::from_table(&table, 500, config(0, 10), |_| 2);
+    assert_eq!(tree.nodes().map(|(id, _)| id).collect::<Vec<_>>(), [live]);
+    assert_eq!(
+        tree.events(),
+        [
+            SimEvent::GenotypeCreated {
+                tick: 500,
+                tile: 2,
+                genotype: live,
+                hash: genome(1).hash(),
+                parent_a: None,
+                parent_b: None,
+                species: 1,
+            },
+            SimEvent::SpeciesFounded {
+                tick: 500,
+                species: 0,
+                parent_species: None,
+                founder: dead,
+            },
+            SimEvent::SpeciesFounded {
+                tick: 500,
+                species: 1,
+                parent_species: None,
+                founder: live,
+            }
+        ]
+    );
+    let node = tree.node(live).expect("living");
+    assert_eq!((node.origin_tick, node.last_seen), (500, 500));
+
+    // The extinct genotype comes back as an ordinary child of its new parent.
+    born(&mut tree, 501, live.0, dead.0);
+    let node = tree.node(dead).expect("back");
+    assert_eq!((node.parent_a, node.origin_tick), (Some(live), 501));
+
+    // 5 ticks in the tree is below keep_ticks: the 500 before it do not count.
+    tree.on_release(505, dead);
+    tree.on_release(505, live);
+    assert!(tree.nodes().next().is_none(), "everything folds");
 }
 
 #[test]
@@ -283,6 +332,7 @@ fn every_event_variant_is_logged_in_emit_order() {
         SimEvent::SpeciesFounded {
             tick: 1,
             species: 1,
+            parent_species: Some(0),
             founder: GenotypeId(0),
         },
         SimEvent::Abiogenesis {
