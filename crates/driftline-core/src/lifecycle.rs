@@ -194,23 +194,35 @@ pub(crate) fn pending_birth(
 /// the next `EntityId` from `next_entity_id` and its genotype: a changed genome is interned,
 /// an unchanged one adds to the parent's live count, so a genotype is recorded only when
 /// replication changed the genome. A new genotype takes the parent's species unless it is
-/// too far from that species' representative ([`GenotypeTable::intern_child`]). The children are then merged into `organisms`.
+/// too far from that species' representative ([`GenotypeTable::intern_child`]). The
+/// children are then merged into `organisms`. `rules` must be the rules the births were
+/// resolved with.
 ///
 /// Call it for each tile in `TileId` order, with nothing else running: ids then depend only
 /// on tile order and parent order. `next_entity_id` must be above every id in use, which
 /// makes the merge an append.
 ///
 /// # Panics
-/// If a row's parent is no longer at its index, the children would not fit, or
-/// `next_entity_id` is not above every id in use. These checks run before anything
-/// changes, so a panic leaves `organisms` and `genotypes` as they were.
+/// If a row's parent is no longer at its index, the children would not fit,
+/// `next_entity_id` is not above every id in use, or `rules` was not validated. These
+/// checks run before anything changes, so a panic leaves `organisms` and `genotypes` as
+/// they were.
 pub fn commit_births(
     organisms: &mut Organisms,
     births: &mut Vec<PendingBirth>,
     genotypes: &mut GenotypeTable,
+    rules: &Rules,
     next_entity_id: &mut u64,
 ) {
-    commit_births_with(organisms, births, genotypes, next_entity_id, 0, &mut |_| {});
+    commit_births_with(
+        organisms,
+        births,
+        genotypes,
+        rules,
+        next_entity_id,
+        0,
+        &mut |_| {},
+    );
 }
 
 /// [`commit_births`] for the tile at index `tile`, calling `observe` with one
@@ -224,10 +236,12 @@ pub fn commit_births_with(
     organisms: &mut Organisms,
     births: &mut Vec<PendingBirth>,
     genotypes: &mut GenotypeTable,
+    rules: &Rules,
     next_entity_id: &mut u64,
     tile: u16,
     observe: &mut impl FnMut(&BirthRecord<'_>),
 ) {
+    let tau = rules.speciation.tau();
     let len = organisms.len();
     assert!(
         births
@@ -262,7 +276,7 @@ pub fn commit_births_with(
             );
             let parent_genotype = GenotypeId(parent.genotype);
             let (genotype, founded) = if let Some(genome) = birth.genome {
-                genotypes.intern_child(genome, parent_genotype)
+                genotypes.intern_child(genome, parent_genotype, tau)
             } else {
                 genotypes.retain(parent_genotype);
                 (parent_genotype, None)

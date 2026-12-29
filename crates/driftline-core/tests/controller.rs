@@ -45,7 +45,7 @@ impl World {
         grid.rebuild(&organisms);
         let mut genotypes = GenotypeTable::new();
         for genome in genomes {
-            genotypes.intern(genome);
+            genotypes.intern(genome, Fx::from_raw(1 << 14));
         }
         Self {
             organisms,
