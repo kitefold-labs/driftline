@@ -17,7 +17,7 @@ clusters, then macroscopic ecosystems that reshape their planet's atmosphere.
 > fixed-point types, the counter-based PRNG, the `MicroPatch` chemical fields, organism
 > storage, the `SpatialGrid`, genomes, the neural controller, the matter and energy ledgers,
 > a four-phase tick with division and mutation, the canonical encoding with checkpoints and
-> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, species, the neutral shadow control, and the
+> the world-state hash, a seeded `World`, the Protobuf schemas with a ConnectRPC endpoint, the genotype-tree telemetry with a sealed SQL store, species, the neutral shadow control, the `driftline-mcp` agent server, and the
 > `driftline-cli` `run`, `bench`, `shadow` and `serve` commands exist; the rest of the simulation kernel
 > does not yet. The design is in
 > [design/Technical_Design_Document_v1.6.md](design/Technical_Design_Document_v1.6.md).
@@ -189,8 +189,8 @@ gRPC and gRPC-Web (default `127.0.0.1:8650`; it prints `listening on <address>` 
 on ctrl-c). The world ticks on its own thread at 20 ticks/s. `grpc.health.v1.Health/Check`
 answers `SERVING` for `""` and for each of the three services. `GetStateHash` returns the
 last tick and its state hash. `RunShadowControl`, `QueryPhylogenySql` and `GetGenomeByHash`
-are served from the telemetry described below; every other method answers `unimplemented`
-until the work that owns it lands.
+are served from the telemetry described below, and `GetHealthMatrix` (polled) from the
+metrics below; every other method answers `unimplemented` until the work that owns it lands.
 
 **A slow client cannot delay a tick.** The tick thread owns the `World` and publishes
 `{tick, hash}` through a `tokio::sync::watch` channel that never waits for a reader.
@@ -210,7 +210,8 @@ and builds the sealed SQL store on demand when a query finds it older than
 the channel fills (1,024 ticks, about 50 s at 20 ticks/s), the thread stops, or a tape call
 fails, **telemetry is lost**: sending stops, the world keeps ticking, and the three methods
 below answer `unavailable`, because a shadow on a partial tape gives wrong comparisons. This
-recorder is also the source the health matrix of the metrics work will read.
+recorder is the telemetry source of the tape and tree; the health matrix runs benchmark
+worlds of its own instead.
 
 - **`RunShadowControl`** reads the latest tape snapshot, maps it with `tape::shadow_rows`,
   and replays it on a worker thread with a fresh `World` built from the served seed, rules
@@ -328,6 +329,133 @@ let result = store.query("SELECT tick, sum(count) FROM census GROUP BY tick ORDE
 DuckDB is bundled and compiled from C++ source: the first build takes several minutes,
 and every build needs a C++ compiler (`g++` or `clang++`). CI builds it in each job that
 builds the workspace, on x86_64 and ARM64.
+
+## Evolutionary-activity and MODES metrics
+
+`driftline_telemetry::metrics` computes the statistics that show whether evolution is adaptive
+and still producing novelty (design doc sections 4.8, 6.2 and 10). It is integer-only: counts
+and activity are `u64`, ratios are Q16.16 raw bits, and nothing here uses a float.
+
+- **Census** (`CensusBuilder`): folds a run's founders and its birth and death records into
+  one snapshot every `census_interval` ticks. Live and Shadow use the same builder.
+- **Activity** (`metrics::activity`): Bedau-style activity of genotypes and of genes by
+  `homology_id`, per benchmark window (total, new and active components). It resets on
+  extinction. A `GenotypeTree` fed with deaths must be built with `keep_abundance = 1` (see
+  the shadow control above); `run_seed` does so for the Shadow's tree.
+- **MODES** (`metrics::modes`): change, novelty, complexity and ecology per sub-window from
+  the Live census, with the pooled flat rule. These definitions are a maintainer decision
+  and need a maintainer's review before merge; they are in the module docs and in design doc
+  section 6.2.
+- **Pre-registered protocol** (`metrics::protocol`, maintainers only): one-sided paired
+  Wilcoxon signed-rank (exact), median difference at least 10% of the Shadow median, 20 paired
+  public seeds, p < 0.01, a 100,000-tick window. Do not tune these after seeing results.
+- **Matrix** (`HealthMatrix`, `build_matrix`): the adaptive row per tier and component type,
+  the non-plateau row per measure, and the raw numbers per seed. Meso is not built, so the
+  overall adaptive verdict is `NotAvailable` at best. The metabolic-diversity,
+  complexity-efficiency and stability-band rows are `NotComputed`.
+
+```sh
+cargo run --release -p driftline-cli -- bench-health path/to/rules.toml [--tiles K] [--organisms M]
+```
+
+`bench-health` runs 20 seeds of Live and Shadow for 100,000 ticks (about an hour on one core
+at the 1,000 ticks/s target; seeds run on parallel threads) and prints the matrix as JSON,
+with its `provenance`.
+
+**`GetHealthMatrix` is polled.** The first call starts the same benchmark on a worker thread
+of its own (never the tick thread) and answers `unavailable` with a `retry-after` header, as
+does every call until it ends. Call, wait, call again, until a matrix or a typed error comes
+back; after that every call returns the same cached result (`failed_precondition` if the
+served rules and shape cannot build a benchmark world, `internal` otherwise). The request
+chooses nothing, and the benchmark builds fresh worlds from the served rules and shape and
+never touches the served one. The response carries the provenance, both overall verdicts and
+the whole matrix as JSON in `matrix_json`.
+
+**The `test-protocol` feature** (`driftline-cli`, which turns on the feature of
+`driftline-telemetry`) adds hidden `--ticks N` and `--seeds N` flags to `bench-health` and
+`serve`, for **tests and scripted clients only. Never use it in a release build.** A matrix
+made with them has provenance `NonProtocol` and the verdict `NotScored`: its per-row numbers
+are filled in, but it is not a benchmark result. Without the feature the flags do not exist
+(exit 2) and the protocol always applies. The flags are not in the usage text.
+
+```sh
+cargo run -p driftline-cli --features test-protocol -- serve rules.toml --seed 1 --ticks 200 --seeds 3
+```
+
+## Agent access (`driftline-mcp`)
+
+`driftline-mcp` is an [MCP](https://modelcontextprotocol.io) server over **stdio** that lets a
+local agent read a running world and run experiments on it. It holds no simulation logic and
+caches nothing: each Resource read and each Tool call is one call to a method of
+`driftline-cli serve`, which must already be running. Remote HTTP is not built yet.
+
+```sh
+cargo build --release -p driftline-mcp
+target/release/driftline-mcp [--endpoint URL]     # default http://127.0.0.1:8650
+```
+
+**Agent setup.** Register the binary as a stdio MCP server in the agent's configuration, with
+`--endpoint` if `serve` listens elsewhere, for example
+`{"command": "target/release/driftline-mcp", "args": ["--endpoint", "http://127.0.0.1:8650"]}`.
+At start-up the server calls `GetStateHash` and exits 1 with a message if `serve` does not
+answer; a bad flag or URL exits 2. Later outages are per-call errors, and calls work again as
+soon as `serve` is back. stdout carries only MCP messages; messages for a person go to stderr.
+There is no authentication yet, because `serve` has none: use it on loopback.
+
+The only world is `default` (`serve` hosts one). Other ids give resource-not-found, or a tool
+error naming the valid id.
+
+| Resource | Calls | Body |
+|----------|-------|------|
+| `driftline://world/default/epoch` | `GetStateHash` | `world_id`, `tick`, `state_hash`, `epoch: null` and a note that epoch details are not served |
+| `driftline://world/default/health` | `GetHealthMatrix` | `status: "complete"` with `matrix`, `provenance`, `adaptive_verdict`, `non_plateau_verdict` and `ticks`; or `status: "running"` with `retry_after_seconds` |
+| `driftline://genome/{blake3_hash}` (template) | `GetGenomeByHash` | `blake3_hash` and `genome`, the hex of the genome's canonical encoding |
+
+A genome hash must be 64 hex digits; it is checked before any call. Reading the health
+resource the first time starts the benchmark job (it runs once per `serve` process).
+
+| Tool | Calls | Arguments |
+|------|-------|-----------|
+| `query_phylogeny_sql` | `QueryPhylogenySql` | `world_id`, `sql`. The SQL goes through unchanged; the server allows only a read-only `SELECT` and enforces row, memory and time limits. |
+| `run_shadow_control` | `RunShadowControl` | `world_id`, `seed` (the seed `serve` hosts), `ticks` (optional; 0 is the latest published tick). |
+| `run_headless_benchmark` | `GetHealthMatrix` | None. `seed`, `ticks` and `rules_diff_toml` of design doc section 5.5 are refused with a tool error, never ignored. |
+
+**JSON format.** Hashes are lowercase hex. 64-bit integers that this crate builds from typed
+fields (`tick`, the benchmark's `ticks`) are decimal strings, as in the Protobuf JSON mapping,
+so no client rounds them. There are no floats. The embedded `matrix` is the exception: it is
+`matrix_json` exactly as `serve` wrote it, so its 64-bit integers are plain JSON numbers.
+`provenance` and the verdicts come from the typed response fields, never from inside the
+matrix.
+
+**Polling the benchmark.** `run_headless_benchmark` (and the health resource) never wait for
+the job. While it runs they return `status: "running"` with the `retry-after` value `serve`
+sent, as received; call again after that many seconds. A full protocol run is about an hour of
+single-core work. A result with provenance `NonProtocol` (from a `test-protocol` build of
+`serve`) has the verdict `NotScored` and is never a score.
+
+**Errors.** A failed call behind a Tool is a tool-level error (`is_error`) whose text is the
+Connect code and the server's message, such as `deadline_exceeded: the query ran past its time
+limit`; that covers an SQL timeout or rejection, the row limit, a shadow mismatch, lost
+telemetry, `unimplemented` and an unreachable endpoint. A ledger violation takes the same
+path, but no service returns one yet, so it is tested with a fake only. A failed Resource read
+is an MCP error for that read alone. `unavailable` from the health call means "running" only
+when it carries the `retry-after` header; without it, it is an error. The client time limit is
+60 s per call (longer than the SQL store's own 5 s) and 600 s for `RunShadowControl`; a longer
+call is reported as a client timeout even if the server is still working. Cancelling an MCP
+request drops the RPC.
+
+**Not served yet:** the ledger resource (the world state holds no reservoirs and no RPC
+exposes them), epoch details, `driftline://world/{id}/atmosphere`, remote HTTP with
+authentication, `fork_sandbox`, `queue_perturbation`, `propose_rule_pr`, `RunHeadlessSweep`
+and benchmark arguments.
+
+**End-to-end script.** `ci/mcp-e2e.sh` builds `driftline-cli` with `--features test-protocol`
+into `target/mcp-e2e` (never replacing a normal build) and runs
+`crates/driftline-mcp/tests/scripted_client.rs` against it: it lists Resources and Tools, reads
+the epoch twice, polls the benchmark to completion, reads health, runs a shadow control, runs
+a SQL query for a genotype hash and reads that genome, and sends a non-SELECT statement. In a
+plain `cargo test` that test is `#[ignore]`d. The script needs `buf` on `PATH` and never
+downloads it.
 
 ## Organism storage and the spatial grid
 
@@ -538,6 +666,8 @@ depends on `driftline-telemetry`.
   or stored rules that are missing or altered, is an error, never a silent resume. It
   replays events to its observer again; pass `&mut ()` when the caller already saw them.
   Ticks after the last boundary are run again by the caller, which gives the same chain.
+  A resume with another engine build keeps the epoch and its old `engine_git_sha`;
+  `Recovery::engine_changed` reports it, and `run` and `recover` warn on stderr.
 
 ```sh
 driftline-cli run rules.toml --seed 1 --ticks 100 --data-dir DIR   # new run, or resume DIR
@@ -547,8 +677,8 @@ driftline-cli recover DIR                 # recover, truncating torn tails, and 
 
 `run --data-dir` prints the same state hash as `run` without it. If `DIR` holds a run, `run`
 resumes it (the seed must match) and queues a rules change when the rules file differs from
-the epoch's. `--macro-tick N`, `--checkpoint-every N` and, for tests, `--perturb tick,tile,amount`
-(add carbon to cell (0, 0)) apply when a run starts.
+the epoch's. `--macro-tick N` and, for tests, `--perturb tick,tile,amount` (add carbon to cell (0, 0))
+apply only when a run starts. `--checkpoint-every N` applies to each invocation and defaults to 6; it is not stored.
 
 **`serve` does not use any of this yet.** Until the follow-up that hosts `Durable` in
 `serve` lands, a served world does not survive a restart, and `QueuePerturbation` and

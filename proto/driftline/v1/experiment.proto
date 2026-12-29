@@ -74,10 +74,47 @@ message SqlRow {
   repeated string cells = 1;
 }
 
+// The request cannot choose the test, effect size, seed count or ticks: they are fixed in
+// advance. The first call starts the benchmark and answers `unavailable` with a
+// `retry-after` header while it runs; poll until a matrix or another error comes back.
 message GetHealthMatrixRequest {}
 
+// Whether a matrix is a scored benchmark result.
+enum HealthProvenance {
+  HEALTH_PROVENANCE_UNSPECIFIED = 0;
+  // Made with the pre-registered protocol parameters.
+  HEALTH_PROVENANCE_PROTOCOL = 1;
+  // Made with other parameters (a test build). Never a scored result.
+  HEALTH_PROVENANCE_NON_PROTOCOL = 2;
+}
+
+// The verdict of a section of the matrix.
+enum HealthVerdict {
+  HEALTH_VERDICT_UNSPECIFIED = 0;
+  HEALTH_VERDICT_PASS = 1;
+  HEALTH_VERDICT_FAIL = 2;
+  // A tier that does not exist yet (Meso) cannot be computed.
+  HEALTH_VERDICT_NOT_AVAILABLE = 3;
+  HEALTH_VERDICT_NOT_COMPUTED = 4;
+  // A non-protocol result is not scored.
+  HEALTH_VERDICT_NOT_SCORED = 5;
+}
+
 message GetHealthMatrixResponse {
+  // Not filled yet; the matrix is in `matrix_json`.
   repeated HealthMeasure measures = 1;
+  HealthProvenance provenance = 2;
+  // The overall adaptive-signal verdict; `NOT_SCORED` unless the provenance is protocol.
+  HealthVerdict adaptive_verdict = 3;
+  // The overall non-plateau verdict; `NOT_SCORED` unless the provenance is protocol.
+  HealthVerdict non_plateau_verdict = 4;
+  // Ticks per run (the benchmark window).
+  uint64 ticks = 5;
+  // Paired seeds, 1 to seed_count.
+  uint32 seed_count = 6;
+  // The whole matrix as JSON, with integers only: every row, the tests and the raw
+  // per-window numbers of every seed.
+  string matrix_json = 7;
 }
 
 message HealthMeasure {

@@ -4,10 +4,13 @@ mod common;
 
 use common::{Events, MACRO, SHAPE, TAU_DEFAULT, TAU_SMALL, cfg, create, request, rules_text};
 use driftline_core::canon::Reader;
-use driftline_core::{Epoch, EpochStart, HashRecord, MACRO_TICK, PerturbationError, rules_hash};
+use driftline_core::micro::Element;
+use driftline_core::{
+    Epoch, EpochStart, HashRecord, MACRO_TICK, Perturbation, PerturbationError, rules_hash,
+};
 use driftline_durability::log::scan;
 use driftline_durability::store::Store;
-use driftline_durability::{CHECKPOINT_EVERY, Config, Durable, DurableError};
+use driftline_durability::{CHECKPOINT_EVERY, Config, Durable, DurableError, Wal, recover};
 
 fn records(dir: &std::path::Path) -> Vec<Vec<u8>> {
     scan(&Store::new(dir).chain_path()).expect("reads").records
@@ -314,12 +317,44 @@ fn a_run_can_only_be_created_once_per_directory_and_with_sane_settings() {
 }
 
 #[test]
+fn a_perturbation_that_overflows_with_the_pending_ones_is_refused_and_not_logged() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut d = create(dir.path(), TAU_DEFAULT, 100);
+    // Each fits the pool alone; together they overflow it, whatever their ticks.
+    let first = d.submit(request(2, 0, 1 << 30)).expect("fits");
+    // The last amount fits with the pending one but not with what the pool already holds.
+    for (tick, amount) in [(1, 1 << 30), (2, 1 << 30), (3, (1 << 30) - 1)] {
+        assert!(matches!(
+            d.submit(request(tick, 0, amount)),
+            Err(DurableError::Perturbation(PerturbationError::PoolOverflow))
+        ));
+    }
+    assert_eq!(d.pending(), [first]);
+    let logged = scan(&Store::new(dir.path()).wal_path()).expect("reads");
+    assert_eq!(logged.records.len(), 1);
+    // Other tiles, cells and elements have pools of their own.
+    d.submit(request(2, 1, 1 << 30)).expect("another tile");
+    let mut other = request(2, 0, 1 << 30);
+    other.x += 1;
+    d.submit(other).expect("another cell");
+    let mut other = request(2, 0, 1 << 30);
+    other.element = Element::Nitrogen;
+    d.submit(other).expect("another element");
+    d.run(4, &mut ()).expect("runs past them");
+}
+
+#[test]
 fn a_perturbation_that_cannot_be_applied_poisons_the_run() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut d = create(dir.path(), TAU_DEFAULT, 100);
-    // Each fits the pool alone; together they overflow it.
-    d.submit(request(2, 0, 1 << 30)).expect("fits alone");
-    d.submit(request(2, 0, 1 << 30)).expect("fits alone");
+    let p = d.submit(request(2, 0, 1 << 30)).expect("fits");
+    drop(d);
+    // `submit` refuses a second one that overflows with the first, so write it to the log
+    // directly.
+    let (mut wal, ..) = Wal::open(&Store::new(dir.path()).wal_path()).expect("opens");
+    wal.append(&Perturbation { seq: 1, ..p }).expect("appends");
+    drop(wal);
+    let (mut d, _) = recover(dir.path(), cfg(100), &mut ()).expect("recovers");
     let err = d.run(2, &mut ()).expect_err("overflows");
     assert!(matches!(
         err,

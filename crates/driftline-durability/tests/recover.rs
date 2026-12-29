@@ -11,7 +11,7 @@ use driftline_core::replay::{Divergence, ReplayError};
 use driftline_core::{EpochStart, HashRecord};
 use driftline_durability::log::{LogFile, scan};
 use driftline_durability::store::Store;
-use driftline_durability::{DurableError, Request, recover, replay_dir};
+use driftline_durability::{Config, DurableError, Request, recover, replay_dir};
 
 const END: u64 = 12;
 
@@ -450,6 +450,28 @@ fn recovery_reports_what_it_found() {
 }
 
 #[test]
+fn recovery_says_when_the_engine_build_is_not_the_epochs() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    finished_run(dir.path(), 2);
+    let (_, found) = recover(dir.path(), cfg(2), &mut ()).expect("recovers");
+    assert!(!found.engine_changed);
+    let rebuilt = Config {
+        engine_git_sha: "other-sha".into(),
+        ..cfg(2)
+    };
+    let (mut d, found) = recover(dir.path(), rebuilt.clone(), &mut ()).expect("recovers");
+    assert!(found.engine_changed);
+    assert_eq!(d.epoch().engine_git_sha, "test-sha");
+    // A new epoch is stamped with the new build, so there is nothing left to report.
+    d.queue_rules(rules_text(TAU_SMALL).into_bytes())
+        .expect("queues");
+    d.run(2, &mut ()).expect("runs");
+    drop(d);
+    let (_, found) = recover(dir.path(), rebuilt, &mut ()).expect("recovers");
+    assert!(!found.engine_changed);
+}
+
+#[test]
 fn replay_dir_verifies_every_epoch_without_changing_the_files() {
     let dir = tempfile::tempdir().expect("temp dir");
     changing(dir.path(), TAU_SMALL, TAU_DEFAULT, None);
@@ -485,7 +507,7 @@ fn replay_dir_verifies_every_epoch_without_changing_the_files() {
 }
 
 #[test]
-fn replay_dir_reports_a_tampered_log_and_a_missing_start_checkpoint() {
+fn replay_dir_reports_a_tampered_log_and_an_unusable_start_checkpoint() {
     let dir = tempfile::tempdir().expect("temp dir");
     finished_run(dir.path(), 100);
     rewrite_chain(dir.path(), |records| {
@@ -502,15 +524,25 @@ fn replay_dir_reports_a_tampered_log_and_a_missing_start_checkpoint() {
         ),
         "{err}"
     );
-    std::fs::remove_file(
-        dir.path()
-            .join("checkpoints")
-            .join(format!("{:020}.ckpt", 0)),
-    )
-    .expect("removes");
+    let checkpoint = dir
+        .path()
+        .join("checkpoints")
+        .join(format!("{:020}.ckpt", 0));
+    std::fs::write(&checkpoint, b"junk").expect("writes");
+    assert!(matches!(
+        replay_dir(dir.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::Replay(ReplayError::Restore(_)))
+    ));
+    std::fs::remove_file(&checkpoint).expect("removes");
     assert!(matches!(
         replay_dir(dir.path(), &cfg(100), None, &mut ()),
         Err(DurableError::NoCheckpoint)
+    ));
+    // A directory in its place exists but cannot be read as a file.
+    std::fs::create_dir(&checkpoint).expect("creates");
+    assert!(matches!(
+        replay_dir(dir.path(), &cfg(100), None, &mut ()),
+        Err(DurableError::Io { .. })
     ));
     let empty = tempfile::tempdir().expect("temp dir");
     assert!(matches!(
