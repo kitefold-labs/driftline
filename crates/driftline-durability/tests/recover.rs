@@ -11,7 +11,7 @@ use driftline_core::replay::{Divergence, ReplayError};
 use driftline_core::{EpochStart, HashRecord};
 use driftline_durability::log::{LogFile, scan};
 use driftline_durability::store::Store;
-use driftline_durability::{DurableError, Request, recover, replay_dir};
+use driftline_durability::{Config, DurableError, Request, recover, replay_dir};
 
 const END: u64 = 12;
 
@@ -447,6 +447,28 @@ fn recovery_reports_what_it_found() {
         (false, false, 0, 8, 8)
     );
     assert_eq!(d.tick(), 8);
+}
+
+#[test]
+fn recovery_says_when_the_engine_build_is_not_the_epochs() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    finished_run(dir.path(), 2);
+    let (_, found) = recover(dir.path(), cfg(2), &mut ()).expect("recovers");
+    assert!(!found.engine_changed);
+    let rebuilt = Config {
+        engine_git_sha: "other-sha".into(),
+        ..cfg(2)
+    };
+    let (mut d, found) = recover(dir.path(), rebuilt.clone(), &mut ()).expect("recovers");
+    assert!(found.engine_changed);
+    assert_eq!(d.epoch().engine_git_sha, "test-sha");
+    // A new epoch is stamped with the new build, so there is nothing left to report.
+    d.queue_rules(rules_text(TAU_SMALL).into_bytes())
+        .expect("queues");
+    d.run(2, &mut ()).expect("runs");
+    drop(d);
+    let (_, found) = recover(dir.path(), rebuilt, &mut ()).expect("recovers");
+    assert!(!found.engine_changed);
 }
 
 #[test]

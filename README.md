@@ -473,6 +473,8 @@ depends on `driftline-telemetry`.
   or stored rules that are missing or altered, is an error, never a silent resume. It
   replays events to its observer again; pass `&mut ()` when the caller already saw them.
   Ticks after the last boundary are run again by the caller, which gives the same chain.
+  A resume with another engine build keeps the epoch and its old `engine_git_sha`;
+  `Recovery::engine_changed` reports it, and `run` and `recover` warn on stderr.
 
 ```sh
 driftline-cli run rules.toml --seed 1 --ticks 100 --data-dir DIR   # new run, or resume DIR

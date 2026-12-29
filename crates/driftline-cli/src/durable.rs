@@ -4,7 +4,7 @@ use std::path::Path;
 
 use driftline_core::micro::Element;
 use driftline_durability::{
-    Config, Durable, DurableError, Request, Shape, recover, replay_dir,
+    Config, Durable, DurableError, Recovery, Request, Shape, recover, replay_dir,
     store::{CHAIN, hex},
 };
 
@@ -31,6 +31,18 @@ fn config(macro_tick: Option<u64>, checkpoint_every: Option<u64>) -> Config {
     cfg.macro_tick = macro_tick.unwrap_or(cfg.macro_tick);
     cfg.checkpoint_every = checkpoint_every.unwrap_or(cfg.checkpoint_every);
     cfg
+}
+
+/// Warns that the run in `durable` goes on in an epoch stamped with another engine build.
+fn warn_engine_changed(durable: &Durable, found: &Recovery) {
+    if found.engine_changed {
+        eprintln!(
+            "warning: epoch {} was started by engine build {}, and this is build {}; the epoch keeps its old stamp",
+            durable.epoch().epoch_id,
+            durable.epoch().engine_git_sha,
+            env!("DRIFTLINE_COMMIT")
+        );
+    }
 }
 
 /// Parses `tick,tile,amount`.
@@ -74,6 +86,7 @@ pub(crate) fn run(
             ));
         }
         let (mut durable, found) = recover(dir, cfg, &mut ()).map_err(&failed)?;
+        warn_engine_changed(&durable, &found);
         if found.torn_chain || found.torn_wal || found.skipped_checkpoints > 0 {
             eprintln!(
                 "recovered: dropped a torn chain tail: {}, a torn log tail: {}, skipped {} checkpoint(s)",
@@ -147,6 +160,7 @@ pub(crate) fn replay(dir: &Path, to_tick: Option<u64>) -> Result<(), Failure> {
 /// `recover <dir>`: recovers the run and prints where it resumes.
 pub(crate) fn recover_cmd(dir: &Path) -> Result<(), Failure> {
     let (durable, found) = recover(dir, config(None, None), &mut ()).map_err(failed(dir))?;
+    warn_engine_changed(&durable, &found);
     println!(
         "recovered to tick {} from the checkpoint at tick {}, hash {}, root {}",
         found.tick,
