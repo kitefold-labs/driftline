@@ -37,7 +37,8 @@ use crate::TapeError;
 pub use activity::{ComponentActivity, WindowActivity};
 pub use census::{Catalog, Census, CensusBuilder, Snapshot};
 pub use matrix::{
-    AdaptiveRow, HealthMatrix, MeasureRow, Provenance, SeedRun, Verdict, build_matrix,
+    AdaptiveRow, Component, HealthMatrix, Measure, MeasureRow, Provenance, SeedRun, Verdict,
+    build_matrix,
 };
 pub use modes::Modes;
 pub use protocol::RunParams;

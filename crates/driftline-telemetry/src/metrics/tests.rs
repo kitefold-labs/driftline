@@ -2,7 +2,7 @@
 //! rank test, and the matrix builder on hand-built runs.
 
 use super::activity::{ComponentActivity, WindowActivity};
-use super::matrix::{Provenance, SeedRun, Verdict, build_matrix};
+use super::matrix::{Component, Measure, Provenance, SeedRun, Verdict, build_matrix};
 use super::modes::{Modes, entropy_q16, log2_q16};
 use super::protocol::{self, RunParams};
 use super::stats::{MAX_PAIRS, lower_median, paired, signed_rank};
@@ -142,8 +142,8 @@ fn significance_needs_p_below_one_in_a_hundred() {
     // n = 6 all positive: p = 1/64 = 0.0156, not below 0.01. n = 7: 1/128 = 0.0078.
     assert!(!signed_rank(&[1, 2, 3, 4, 5, 6]).unwrap().significant());
     assert!(signed_rank(&[1, 2, 3, 4, 5, 6, 7]).unwrap().significant());
-    // Exactly 1/100 does not pass: tail * 100 < 2^n is strict. No n gives equality, so
-    // check the strictness on the largest case instead: n = 56 all negative is p = 1.
+    // tail * 100 == 2^n never happens (25 does not divide 2^n), so the strict `<` cannot be
+    // seen here. All negative is p = 1, never significant.
     assert!(!signed_rank(&[-1; 5]).unwrap().significant());
 }
 
@@ -248,10 +248,10 @@ fn a_protocol_matrix_with_a_clear_excess_passes_micro_and_stays_not_available_fo
     assert_eq!(
         rows,
         [
-            (Tier::Micro, "genotype", Verdict::Pass),
-            (Tier::Micro, "gene", Verdict::Pass),
-            (Tier::Meso, "genotype", Verdict::NotAvailable),
-            (Tier::Meso, "gene", Verdict::NotAvailable),
+            (Tier::Micro, Component::Genotype, Verdict::Pass),
+            (Tier::Micro, Component::Gene, Verdict::Pass),
+            (Tier::Meso, Component::Genotype, Verdict::NotAvailable),
+            (Tier::Meso, Component::Gene, Verdict::NotAvailable),
         ]
     );
     // Meso is missing, so the overall verdict cannot be a pass.
@@ -282,7 +282,7 @@ fn a_flat_measure_fails_the_non_plateau_row() {
     let novelty = &matrix.non_plateau[1];
     assert_eq!(
         (novelty.measure, novelty.flat, novelty.verdict),
-        ("novelty", true, Verdict::Fail)
+        (Measure::Novelty, true, Verdict::Fail)
     );
     assert_eq!(matrix.non_plateau_verdict, Verdict::Fail);
     assert_eq!(matrix.non_plateau[0].verdict, Verdict::Pass);
@@ -369,7 +369,7 @@ fn the_json_carries_provenance_verdicts_and_the_numbers() {
         .unwrap()
         .to_json();
     for needle in [
-        "\"provenance\": \"protocol\"",
+        "\"provenance\": {\"kind\": \"protocol\"}",
         "\"adaptive_verdict\": \"not_available\"",
         "\"non_plateau_verdict\": \"pass\"",
         "\"tier\": \"meso\", \"component\": \"gene\", \"verdict\": \"not_available\"",

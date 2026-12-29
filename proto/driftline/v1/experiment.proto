@@ -101,7 +101,7 @@ enum HealthVerdict {
 }
 
 message GetHealthMatrixResponse {
-  // Not filled yet; the matrix is in `matrix_json`.
+  // Always empty; the matrix is in `matrix_json`.
   repeated HealthMeasure measures = 1;
   HealthProvenance provenance = 2;
   // The overall adaptive-signal verdict; `NOT_SCORED` unless the provenance is protocol.

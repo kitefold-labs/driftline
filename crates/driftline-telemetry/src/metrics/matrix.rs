@@ -67,6 +67,52 @@ impl Verdict {
     }
 }
 
+/// A component type whose activity is tested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Component {
+    /// Whole genotypes.
+    Genotype,
+    /// Genes, by `homology_id`.
+    Gene,
+}
+
+impl Component {
+    /// The name used in JSON.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Genotype => "genotype",
+            Self::Gene => "gene",
+        }
+    }
+}
+
+/// A MODES measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// Components whose presence flipped.
+    Change,
+    /// Components first seen.
+    Novelty,
+    /// Mean genome length.
+    Complexity,
+    /// Shannon entropy of genotype abundances.
+    Ecology,
+}
+
+impl Measure {
+    /// The name used in JSON.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Change => "change",
+            Self::Novelty => "novelty",
+            Self::Complexity => "complexity",
+            Self::Ecology => "ecology",
+        }
+    }
+}
+
 /// What one seed's Live and Shadow runs measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedRun {
@@ -87,8 +133,8 @@ pub struct SeedRun {
 pub struct AdaptiveRow {
     /// The tier.
     pub tier: Tier,
-    /// `"genotype"` or `"gene"`.
-    pub component: &'static str,
+    /// The component type.
+    pub component: Component,
     /// `Pass`, `Fail` or `NotAvailable`.
     pub verdict: Verdict,
     /// The test and effect size, if the row could be computed.
@@ -98,8 +144,8 @@ pub struct AdaptiveRow {
 /// The non-plateau row of one MODES measure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeasureRow {
-    /// `"change"`, `"novelty"`, `"complexity"` or `"ecology"`.
-    pub measure: &'static str,
+    /// The measure.
+    pub measure: Measure,
     /// Whether the pooled series is flat.
     pub flat: bool,
     /// `Pass` if not flat, else `Fail`.
@@ -213,14 +259,17 @@ fn overall(rows: &[Verdict]) -> Verdict {
 /// The Micro rows from the paired totals at each seed's last window, and the Meso rows,
 /// which cannot be computed because Meso is not built.
 fn adaptive_rows(seeds: &[SeedRun]) -> Result<Vec<AdaptiveRow>, MetricsError> {
-    let total = |a: &ComponentActivity, genes: bool| -> u64 {
-        let windows = if genes { &a.genes } else { &a.genotypes };
+    let total = |a: &ComponentActivity, component: Component| -> u64 {
+        let windows = match component {
+            Component::Genotype => &a.genotypes,
+            Component::Gene => &a.genes,
+        };
         windows.last().map_or(0, |w| w.total_activity)
     };
     let mut rows = Vec::new();
-    for (component, genes) in [("genotype", false), ("gene", true)] {
-        let live: Vec<u64> = seeds.iter().map(|r| total(&r.live, genes)).collect();
-        let shadow: Vec<u64> = seeds.iter().map(|r| total(&r.shadow, genes)).collect();
+    for component in [Component::Genotype, Component::Gene] {
+        let live: Vec<u64> = seeds.iter().map(|r| total(&r.live, component)).collect();
+        let shadow: Vec<u64> = seeds.iter().map(|r| total(&r.shadow, component)).collect();
         let result = paired(&live, &shadow)?;
         rows.push(AdaptiveRow {
             tier: Tier::Micro,
@@ -233,7 +282,7 @@ fn adaptive_rows(seeds: &[SeedRun]) -> Result<Vec<AdaptiveRow>, MetricsError> {
             result: Some(result),
         });
     }
-    for component in ["genotype", "gene"] {
+    for component in [Component::Genotype, Component::Gene] {
         rows.push(AdaptiveRow {
             tier: Tier::Meso,
             component,
@@ -248,10 +297,10 @@ fn adaptive_rows(seeds: &[SeedRun]) -> Result<Vec<AdaptiveRow>, MetricsError> {
 fn non_plateau_rows(pooled: Modes) -> Vec<MeasureRow> {
     let flat = pooled.flat();
     [
-        ("change", pooled.change),
-        ("novelty", pooled.novelty),
-        ("complexity", pooled.complexity),
-        ("ecology", pooled.ecology),
+        (Measure::Change, pooled.change),
+        (Measure::Novelty, pooled.novelty),
+        (Measure::Complexity, pooled.complexity),
+        (Measure::Ecology, pooled.ecology),
     ]
     .into_iter()
     .zip(flat)
@@ -270,7 +319,7 @@ fn adaptive_json(row: &AdaptiveRow) -> String {
         out,
         "    {{\"tier\": \"{}\", \"component\": \"{}\", \"verdict\": \"{}\"",
         row.tier.name(),
-        row.component,
+        row.component.name(),
         row.verdict.name()
     );
     if let Some(p) = row.result {
@@ -295,7 +344,7 @@ fn adaptive_json(row: &AdaptiveRow) -> String {
 fn measure_json(row: &MeasureRow) -> String {
     format!(
         "    {{\"measure\": \"{}\", \"flat\": {}, \"verdict\": \"{}\", \"series\": {:?}}}",
-        row.measure,
+        row.measure.name(),
         row.flat,
         row.verdict.name(),
         row.series
@@ -333,7 +382,7 @@ impl HealthMatrix {
     #[must_use]
     pub fn to_json(&self) -> String {
         let provenance = match self.provenance {
-            Provenance::Protocol => "\"protocol\"".to_owned(),
+            Provenance::Protocol => "{\"kind\": \"protocol\"}".to_owned(),
             Provenance::NonProtocol { ticks, seed_count } => format!(
                 "{{\"kind\": \"non_protocol\", \"ticks\": {ticks}, \"seed_count\": {seed_count}}}"
             ),
